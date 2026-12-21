@@ -6,6 +6,7 @@ on:
     paths:
       - "Hazari-app-web/**"
       - ".github/workflows/deploy.yml"
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
