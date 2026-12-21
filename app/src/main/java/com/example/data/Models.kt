@@ -1,0 +1,828 @@
+package com.example.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.roundToInt
+
+const val DEV_PIN = "2012"
+const val DISCORD_URL = "https://discord.gg/YwcpGC77Ya"
+private const val OWNER_MOBILE_SHA256 = "228d810502141053fba673d736a0255d2ffaf73514ec87c3ccd4e1377cfc4d48"
+private const val OWNER_EMAIL_SHA256 = "dd45a09951144604fef945685d36afde40990a7a871aec15f8ba65bccc2be5d0"
+
+enum class ThemeMode(val id: String) {
+    DAY("day"),
+    NIGHT("night"),
+    SYSTEM("system");
+
+    companion object {
+        fun fromId(id: String): ThemeMode = entries.find { it.id == id } ?: SYSTEM
+    }
+}
+
+enum class AccessRole(val id: String, val displayLabel: String) {
+    DEVELOPER("developer", "Developer"),
+    ADMIN("admin", "Admin"),
+    MODERATOR("moderator", "Moderator"),
+    STAFF("staff", "Staff");
+
+    companion object {
+        fun fromId(id: String): AccessRole = entries.find { it.id == id } ?: DEVELOPER
+    }
+}
+
+enum class OnboardingStep(val id: String) {
+    AUTH("auth"),
+    VERIFY_PROFILE("verify_profile"),
+    CREATE_COMPANY("create_company"),
+    COMPANY("company"),
+    APP("app");
+
+    companion object {
+        fun fromId(id: String): OnboardingStep = entries.find { it.id == id } ?: AUTH
+    }
+}
+
+enum class AppScreen(val route: String) {
+    HOME("home"),
+    ATTENDANCE("attendance"),
+    STAFF("staff"),
+    PROFILE("profile"),
+    SELF("self"),
+    LOCATIONS("locations"),
+    REPORTS("reports"),
+    WORK("work"),
+    BROADCAST("broadcast"),
+    APPROVALS("approvals"),
+    ADMINS("admins"),
+    LOGS("logs"),
+    SETTINGS("settings"),
+    DEV("dev")
+}
+
+data class AppAccount(
+    val id: String,
+    val name: String,
+    val mobile: String,
+    val email: String,
+    val passwordHash: String,
+    val role: String = "Admin"
+)
+
+data class UserProfile(
+    val uid: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val emailVerified: Boolean = false,
+    val role: String = "Staff",
+    val companyId: String = "",
+    val isOwner: Boolean = false
+)
+
+data class FirebaseConfigState(
+    val projectId: String = "",
+    val apiKey: String = "",
+    val collection: String = "users"
+)
+
+data class GeoFenceConfig(
+    val lat: Double = 28.9942,
+    val lng: Double = 77.1276,
+    val radiusMeters: Int = 150,
+    val insideSite: Boolean = false
+)
+
+data class AttendanceTemplate(
+    val id: String,
+    val name: String,
+    val autoPresent: Boolean = false,
+    val autoAbsent: Boolean = false,
+    val selfieBased: Boolean = false,
+    val locationBased: Boolean = true,
+    val trackInOut: Boolean = true,
+    val allowPreviousDays: Boolean = true,
+    val maxBackdatedDays: Int = 7,
+    val shiftStart: String = "09:00",
+    val shiftEnd: String = "18:00"
+)
+
+data class AdvanceEntry(
+    val id: String,
+    val date: String,
+    val amount: Double,
+    val note: String,
+    val addedBy: String
+)
+
+data class StaffMember(
+    val id: String,
+    val uid: String = "",
+    val name: String,
+    val phone: String,
+    val role: String,
+    val dept: String = "Production",
+    val salaryType: String = "salary", // salary | daily | contract
+    val salary: Double = 0.0,
+    val shiftStart: String = "09:00",
+    val shiftEnd: String = "18:00",
+    val templateId: String = "",
+    val geoEnabled: Boolean = true,
+    val selfieRequired: Boolean = false,
+    val trackInOut: Boolean = true,
+    val advances: List<AdvanceEntry> = emptyList()
+)
+
+data class AttendanceRecord(
+    val status: String = "", // P | A | D | H | ""
+    val ot: Double = 0.0,
+    val fine: Double = 0.0,
+    val note: String = "",
+    val entryTime: String = "",
+    val exitTime: String = "",
+    val selfiePath: String = "",
+    val selfieMode: String = "",
+    val by: String = "",
+    val time: String = ""
+)
+
+data class AdminUser(
+    val id: String,
+    val uid: String = "",
+    val name: String,
+    val phone: String,
+    val role: String = "Moderator"
+)
+
+data class ApprovalRequest(
+    val id: String,
+    val staffId: String,
+    val staffName: String,
+    val type: String,
+    val amount: String,
+    val date: String,
+    val note: String,
+    val status: String = "Pending"
+)
+
+data class AuditLogEntry(
+    val id: String,
+    val action: String,
+    val target: String,
+    val actor: String,
+    val date: String,
+    val time: String,
+    val note: String = ""
+)
+
+data class BroadcastMessage(
+    val id: String,
+    val text: String,
+    val by: String,
+    val time: String
+)
+
+data class Company(
+    val id: String,
+    val name: String,
+    val location: String,
+    val creatorUid: String = "",
+    val geoFence: GeoFenceConfig = GeoFenceConfig(),
+    val templates: List<AttendanceTemplate> = defaultNamedTemplates(),
+    val activeTemplateId: String = "tpl_geo_shift",
+    val roleForUser: String = "Staff",
+    val shifts: String = "Day / Night",
+    val staff: List<StaffMember> = emptyList(),
+    val attendance: Map<String, Map<String, AttendanceRecord>> = emptyMap(),
+    val admins: List<AdminUser> = emptyList(),
+    val moderators: List<AdminUser> = emptyList(),
+    val approvals: List<ApprovalRequest> = emptyList(),
+    val logs: List<AuditLogEntry> = emptyList()
+)
+
+data class PersistedAppState(
+    val lang: String = "en",
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val onboardingStep: OnboardingStep = OnboardingStep.AUTH,
+    val firebaseConfig: FirebaseConfigState = FirebaseConfigState(projectId = FIREBASE_PROJECT_ID),
+    val accounts: List<AppAccount> = emptyList(),
+    val userProfile: UserProfile = UserProfile(),
+    val isOwnerAdmin: Boolean = false,
+    val authUid: String = "",
+    val authIdToken: String = "",
+    val discordWebhookUrl: String = "",
+    val accessRole: AccessRole = AccessRole.STAFF,
+    val devUnlocked: Boolean = false,
+    val selfStaffId: String = "",
+    val companies: List<Company> = emptyList(),
+    val activeCompanyId: String = "",
+    val activeActor: String = "",
+    val broadcasts: List<BroadcastMessage> = emptyList()
+)
+
+// --- Utility Functions ---
+
+fun sha256Hex(raw: String): String = try {
+    val md = MessageDigest.getInstance("SHA-256")
+    val bytes = md.digest(raw.toByteArray(Charsets.UTF_8))
+    bytes.joinToString("") { "%02x".format(it) }
+} catch (_: Exception) {
+    ""
+}
+
+fun normalizeMobileDigits(mobileRaw: String): String {
+    val digits = mobileRaw.filter { it.isDigit() }
+    return if (digits.length == 12 && digits.startsWith("91")) digits.takeLast(10) else digits
+}
+
+fun isOwnerMobile(mobileRaw: String): Boolean {
+    val digits = normalizeMobileDigits(mobileRaw)
+    if (digits.isEmpty()) return false
+    return sha256Hex(digits) == OWNER_MOBILE_SHA256
+}
+
+fun isOwnerEmail(emailRaw: String): Boolean {
+    val clean = emailRaw.trim().lowercase(Locale.ENGLISH)
+    if (clean.isEmpty()) return false
+    return sha256Hex(clean) == OWNER_EMAIL_SHA256
+}
+
+fun maskMobileForUi(mobileRaw: String): String {
+    val digits = normalizeMobileDigits(mobileRaw)
+    if (digits.isEmpty()) return "Hidden"
+    if (isOwnerMobile(digits)) return "Hidden"
+    return if (digits.length >= 4) "••••••${digits.takeLast(4)}" else "Hidden"
+}
+
+fun hashPasswordDemo(pwd: String): String {
+    var h = 2166136261u
+    for (ch in pwd) {
+        h = h xor ch.code.toUInt()
+        h *= 16777619u
+    }
+    return "fh_demo_${h.toString(16)}"
+}
+
+fun getNowTime(): String = try {
+    SimpleDateFormat("hh:mm a", Locale("en", "IN")).format(Date()).uppercase(Locale.ENGLISH)
+} catch (_: Exception) {
+    "09:00 AM"
+}
+
+fun getTodayIso(): String = try {
+    SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date())
+} catch (_: Exception) {
+    "2026-12-20"
+}
+
+fun formatDateDisplay(isoDate: String): String = try {
+    val parser = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
+    val parsed = parser.parse(isoDate)
+    if (parsed != null) {
+        SimpleDateFormat("dd MMM yyyy", Locale("en", "IN")).format(parsed)
+    } else {
+        isoDate
+    }
+} catch (_: Exception) {
+    isoDate
+}
+
+fun shiftDateIso(isoDate: String, deltaDays: Int): String = try {
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
+    val cal = Calendar.getInstance()
+    cal.time = sdf.parse(isoDate) ?: Date()
+    cal.add(Calendar.DAY_OF_MONTH, deltaDays)
+    sdf.format(cal.time)
+} catch (_: Exception) {
+    isoDate
+}
+
+fun diffDaysIso(aIso: String, bIso: String): Int = try {
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    val dA = sdf.parse(aIso)?.time ?: return 0
+    val dB = sdf.parse(bIso)?.time ?: return 0
+    ((dA - dB) / (1000L * 60 * 60 * 24)).toInt()
+} catch (_: Exception) {
+    0
+}
+
+fun calculateDutyHours(startTime: String, endTime: String): Double {
+    val sp = startTime.split(":").mapNotNull { it.toIntOrNull() }
+    val ep = endTime.split(":").mapNotNull { it.toIntOrNull() }
+    if (sp.size < 2 || ep.size < 2) return 0.0
+    val startMins = sp[0] * 60 + sp[1]
+    var endMins = ep[0] * 60 + ep[1]
+    if (endMins <= startMins) endMins += 24 * 60
+    return (((endMins - startMins) / 60.0) * 10.0).roundToInt() / 10.0
+}
+
+fun sanitizeAttendanceForStaff(rec: AttendanceRecord): AttendanceRecord = rec.copy(by = "")
+
+fun formatInr(amount: Double): String {
+    val rounded = amount.roundToInt()
+    val s = kotlin.math.abs(rounded).toString()
+    val formatted = if (s.length <= 3) {
+        s
+    } else {
+        val last3 = s.takeLast(3)
+        val rest = s.dropLast(3)
+        val grouped = rest.reversed().chunked(2).joinToString(",").reversed()
+        "$grouped,$last3"
+    }
+    return if (rounded < 0) "-₹$formatted" else "₹$formatted"
+}
+
+// --- Seed Data ---
+
+fun defaultNamedTemplates(): List<AttendanceTemplate> = listOf(
+    AttendanceTemplate(
+        id = "tpl_auto_present",
+        name = "Auto Present",
+        autoPresent = true,
+        autoAbsent = false,
+        selfieBased = false,
+        locationBased = true,
+        trackInOut = true,
+        allowPreviousDays = true,
+        maxBackdatedDays = 7,
+        shiftStart = "09:00",
+        shiftEnd = "18:00"
+    ),
+    AttendanceTemplate(
+        id = "tpl_geo_shift",
+        name = "Geo-Fence Shift",
+        autoPresent = false,
+        autoAbsent = false,
+        selfieBased = false,
+        locationBased = true,
+        trackInOut = true,
+        allowPreviousDays = false,
+        maxBackdatedDays = 3,
+        shiftStart = "08:00",
+        shiftEnd = "20:00"
+    ),
+    AttendanceTemplate(
+        id = "tpl_selfie_inout",
+        name = "Selfie + In/Out",
+        autoPresent = false,
+        autoAbsent = true,
+        selfieBased = true,
+        locationBased = true,
+        trackInOut = true,
+        allowPreviousDays = true,
+        maxBackdatedDays = 5,
+        shiftStart = "09:30",
+        shiftEnd = "18:30"
+    )
+)
+
+fun initialAccounts(): List<AppAccount> = emptyList()
+
+fun initialBroadcasts(): List<BroadcastMessage> = emptyList()
+
+fun initialCompanies(): List<Company> = emptyList()
+
+// --- JSON Serialization (Zero local data persistence for companies/staff/attendance/roles) ---
+
+object StateJsonCodec {
+
+    /**
+     * Persists ONLY client UI preferences (language, themeMode, discordWebhookUrl).
+     * Never stores companies, staff, attendance, roles, broadcasts, or auth tokens locally.
+     */
+    fun encodeState(state: PersistedAppState): String {
+        val root = JSONObject()
+        root.put("lang", state.lang)
+        root.put("themeMode", state.themeMode.id)
+        root.put("discordWebhookUrl", state.discordWebhookUrl)
+        return root.toString()
+    }
+
+    fun decodeState(json: String): PersistedAppState = try {
+        val root = JSONObject(json)
+        PersistedAppState(
+            lang = root.optString("lang", "en"),
+            themeMode = ThemeMode.fromId(root.optString("themeMode", "system")),
+            discordWebhookUrl = root.optString("discordWebhookUrl", ""),
+            onboardingStep = OnboardingStep.AUTH,
+            firebaseConfig = FirebaseConfigState(projectId = FIREBASE_PROJECT_ID),
+            accounts = emptyList(),
+            userProfile = UserProfile(),
+            isOwnerAdmin = false,
+            authUid = "",
+            authIdToken = "",
+            accessRole = AccessRole.STAFF,
+            devUnlocked = false,
+            selfStaffId = "",
+            companies = emptyList(),
+            activeCompanyId = "",
+            activeActor = "",
+            broadcasts = emptyList()
+        )
+    } catch (_: Exception) {
+        PersistedAppState()
+    }
+
+    fun encodeCompaniesJsonPretty(companies: List<Company>): String =
+        encodeCompaniesArray(companies).toString(2)
+
+    fun decodeCompaniesJson(raw: String): List<Company>? = try {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("{")) {
+            val single = decodeCompaniesArray(JSONArray().put(JSONObject(trimmed)))
+            single.ifEmpty { null }
+        } else {
+            val arr = JSONArray(trimmed)
+            decodeCompaniesArray(arr).ifEmpty { null }
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun encodeCompaniesArray(companies: List<Company>): JSONArray = JSONArray().apply {
+        companies.forEach { c ->
+            put(JSONObject().apply {
+                put("id", c.id)
+                put("name", c.name)
+                put("location", c.location)
+                put("geoFence", JSONObject().apply {
+                    put("lat", c.geoFence.lat)
+                    put("lng", c.geoFence.lng)
+                    put("radiusMeters", c.geoFence.radiusMeters)
+                    put("insideSite", c.geoFence.insideSite)
+                })
+                put("templates", JSONArray().apply {
+                    c.templates.forEach { t ->
+                        put(JSONObject().apply {
+                            put("id", t.id)
+                            put("name", t.name)
+                            put("autoPresent", t.autoPresent)
+                            put("autoAbsent", t.autoAbsent)
+                            put("selfieBased", t.selfieBased)
+                            put("locationBased", t.locationBased)
+                            put("trackInOut", t.trackInOut)
+                            put("allowPreviousDays", t.allowPreviousDays)
+                            put("maxBackdatedDays", t.maxBackdatedDays)
+                            put("shiftStart", t.shiftStart)
+                            put("shiftEnd", t.shiftEnd)
+                        })
+                    }
+                })
+                put("activeTemplateId", c.activeTemplateId)
+                put("creatorUid", c.creatorUid)
+                put("roleForUser", c.roleForUser)
+                put("shifts", c.shifts)
+                put("staff", JSONArray().apply {
+                    c.staff.forEach { s ->
+                        put(JSONObject().apply {
+                            put("id", s.id)
+                            put("uid", s.uid)
+                            put("name", s.name)
+                            put("phone", s.phone)
+                            put("role", s.role)
+                            put("dept", s.dept)
+                            put("salaryType", s.salaryType)
+                            put("salary", s.salary)
+                            put("shiftStart", s.shiftStart)
+                            put("shiftEnd", s.shiftEnd)
+                            put("templateId", s.templateId)
+                            put("geoEnabled", s.geoEnabled)
+                            put("selfieRequired", s.selfieRequired)
+                            put("trackInOut", s.trackInOut)
+                            put("advances", JSONArray().apply {
+                                s.advances.forEach { a ->
+                                    put(JSONObject().apply {
+                                        put("id", a.id)
+                                        put("date", a.date)
+                                        put("amount", a.amount)
+                                        put("note", a.note)
+                                        put("addedBy", a.addedBy)
+                                    })
+                                }
+                            })
+                        })
+                    }
+                })
+                put("attendance", JSONObject().apply {
+                    c.attendance.forEach { (date, staffMap) ->
+                        put(date, JSONObject().apply {
+                            staffMap.forEach { (sid, r) ->
+                                put(sid, JSONObject().apply {
+                                    put("status", r.status)
+                                    put("ot", r.ot)
+                                    put("fine", r.fine)
+                                    put("note", r.note)
+                                    put("entryTime", r.entryTime)
+                                    put("exitTime", r.exitTime)
+                                    put("selfiePath", r.selfiePath)
+                                    put("selfieMode", r.selfieMode)
+                                    put("by", r.by)
+                                    put("time", r.time)
+                                })
+                            }
+                        })
+                    }
+                })
+                put("admins", JSONArray().apply {
+                    c.admins.forEach { ad ->
+                        put(JSONObject().apply {
+                            put("id", ad.id)
+                            put("uid", ad.uid)
+                            put("name", ad.name)
+                            put("phone", ad.phone)
+                            put("role", ad.role)
+                        })
+                    }
+                })
+                put("moderators", JSONArray().apply {
+                    c.moderators.forEach { md ->
+                        put(JSONObject().apply {
+                            put("id", md.id)
+                            put("uid", md.uid)
+                            put("name", md.name)
+                            put("phone", md.phone)
+                            put("role", md.role)
+                        })
+                    }
+                })
+                put("approvals", JSONArray().apply {
+                    c.approvals.forEach { ap ->
+                        put(JSONObject().apply {
+                            put("id", ap.id)
+                            put("staffId", ap.staffId)
+                            put("staffName", ap.staffName)
+                            put("type", ap.type)
+                            put("amount", ap.amount)
+                            put("date", ap.date)
+                            put("note", ap.note)
+                            put("status", ap.status)
+                        })
+                    }
+                })
+                put("logs", JSONArray().apply {
+                    c.logs.forEach { l ->
+                        put(JSONObject().apply {
+                            put("id", l.id)
+                            put("action", l.action)
+                            put("target", l.target)
+                            put("actor", l.actor)
+                            put("date", l.date)
+                            put("time", l.time)
+                            put("note", l.note)
+                        })
+                    }
+                })
+            })
+        }
+    }
+
+    private fun decodeCompaniesArray(arr: JSONArray): List<Company> =
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val g = o.optJSONObject("geoFence")
+            val tpls = o.optJSONArray("templates")?.let { ta ->
+                (0 until ta.length()).mapNotNull { ti ->
+                    ta.optJSONObject(ti)?.let { to ->
+                        AttendanceTemplate(
+                            id = to.optString("id", "tpl_$ti"),
+                            name = to.optString("name", "Template ${ti + 1}"),
+                            autoPresent = to.optBoolean("autoPresent", false),
+                            autoAbsent = to.optBoolean("autoAbsent", false),
+                            selfieBased = to.optBoolean("selfieBased", false),
+                            locationBased = to.optBoolean("locationBased", true),
+                            trackInOut = to.optBoolean("trackInOut", true),
+                            allowPreviousDays = to.optBoolean("allowPreviousDays", true),
+                            maxBackdatedDays = to.optInt("maxBackdatedDays", 7).coerceAtLeast(1),
+                            shiftStart = to.optString("shiftStart", "09:00"),
+                            shiftEnd = to.optString("shiftEnd", "18:00")
+                        )
+                    }
+                }
+            }?.ifEmpty { defaultNamedTemplates() } ?: defaultNamedTemplates()
+
+            val staff = o.optJSONArray("staff")?.let { sa ->
+                (0 until sa.length()).mapNotNull { si ->
+                    sa.optJSONObject(si)?.let { so ->
+                        val advs = so.optJSONArray("advances")?.let { aa ->
+                            (0 until aa.length()).mapNotNull { ai ->
+                                aa.optJSONObject(ai)?.let { ao ->
+                                    AdvanceEntry(
+                                        id = ao.optString("id", "adv_$ai"),
+                                        date = ao.optString("date", getTodayIso()),
+                                        amount = ao.optDouble("amount", 0.0),
+                                        note = ao.optString("note", ""),
+                                        addedBy = ao.optString("addedBy", "")
+                                    )
+                                }
+                            }
+                        } ?: emptyList()
+                        StaffMember(
+                            id = so.optString("id", "s_$si"),
+                            uid = so.optString("uid", ""),
+                            name = so.optString("name", "Staff"),
+                            phone = so.optString("phone", ""),
+                            role = so.optString("role", "Operator"),
+                            dept = so.optString("dept", "Production"),
+                            salaryType = so.optString("salaryType", "salary"),
+                            salary = so.optDouble("salary", 0.0),
+                            shiftStart = so.optString("shiftStart", "09:00"),
+                            shiftEnd = so.optString("shiftEnd", "18:00"),
+                            templateId = so.optString("templateId", ""),
+                            geoEnabled = so.optBoolean("geoEnabled", true),
+                            selfieRequired = so.optBoolean("selfieRequired", false),
+                            trackInOut = so.optBoolean("trackInOut", true),
+                            advances = advs
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val attMap = mutableMapOf<String, Map<String, AttendanceRecord>>()
+            o.optJSONObject("attendance")?.let { attObj ->
+                val dateKeys = attObj.keys()
+                while (dateKeys.hasNext()) {
+                    val dk = dateKeys.next()
+                    val dayObj = attObj.optJSONObject(dk) ?: continue
+                    val staffRecs = mutableMapOf<String, AttendanceRecord>()
+                    val sKeys = dayObj.keys()
+                    while (sKeys.hasNext()) {
+                        val sk = sKeys.next()
+                        val ro = dayObj.optJSONObject(sk) ?: continue
+                        staffRecs[sk] = AttendanceRecord(
+                            status = ro.optString("status", ""),
+                            ot = ro.optDouble("ot", 0.0),
+                            fine = ro.optDouble("fine", 0.0),
+                            note = ro.optString("note", ""),
+                            entryTime = ro.optString("entryTime", ""),
+                            exitTime = ro.optString("exitTime", ""),
+                            selfiePath = ro.optString("selfiePath", ro.optString("selfieUrl", "")),
+                            selfieMode = ro.optString("selfieMode", ""),
+                            by = ro.optString("by", ""),
+                            time = ro.optString("time", "")
+                        )
+                    }
+                    attMap[dk] = staffRecs
+                }
+            }
+
+            val admins = o.optJSONArray("admins")?.let { aa ->
+                (0 until aa.length()).mapNotNull { ai ->
+                    aa.optJSONObject(ai)?.let { ao ->
+                        AdminUser(
+                            id = ao.optString("id", "ad_$ai"),
+                            uid = ao.optString("uid", ""),
+                            name = ao.optString("name", "Admin"),
+                            phone = ao.optString("phone", ""),
+                            role = ao.optString("role", "Admin")
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val moderators = o.optJSONArray("moderators")?.let { ma ->
+                (0 until ma.length()).mapNotNull { mi ->
+                    ma.optJSONObject(mi)?.let { mo ->
+                        AdminUser(
+                            id = mo.optString("id", "mod_$mi"),
+                            uid = mo.optString("uid", ""),
+                            name = mo.optString("name", "Moderator"),
+                            phone = mo.optString("phone", ""),
+                            role = mo.optString("role", "Moderator")
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val approvals = o.optJSONArray("approvals")?.let { apa ->
+                (0 until apa.length()).mapNotNull { api ->
+                    apa.optJSONObject(api)?.let { apo ->
+                        ApprovalRequest(
+                            id = apo.optString("id", "ap_$api"),
+                            staffId = apo.optString("staffId", ""),
+                            staffName = apo.optString("staffName", ""),
+                            type = apo.optString("type", "Advance Request"),
+                            amount = apo.optString("amount", ""),
+                            date = apo.optString("date", ""),
+                            note = apo.optString("note", ""),
+                            status = apo.optString("status", "Pending")
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val logs = o.optJSONArray("logs")?.let { la ->
+                (0 until la.length()).mapNotNull { li ->
+                    la.optJSONObject(li)?.let { lo ->
+                        AuditLogEntry(
+                            id = lo.optString("id", "l_$li"),
+                            action = lo.optString("action", ""),
+                            target = lo.optString("target", ""),
+                            actor = lo.optString("actor", ""),
+                            date = lo.optString("date", ""),
+                            time = lo.optString("time", ""),
+                            note = lo.optString("note", "")
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            Company(
+                id = o.optString("id", "comp_$i"),
+                name = o.optString("name", "Company"),
+                location = o.optString("location", ""),
+                creatorUid = o.optString("creatorUid", ""),
+                geoFence = GeoFenceConfig(
+                    lat = g?.optDouble("lat", 28.9942) ?: 28.9942,
+                    lng = g?.optDouble("lng", 77.1276) ?: 77.1276,
+                    radiusMeters = g?.optInt("radiusMeters", 150) ?: 150,
+                    insideSite = g?.optBoolean("insideSite", false) ?: false
+                ),
+                templates = tpls,
+                activeTemplateId = o.optString("activeTemplateId", tpls.first().id),
+                roleForUser = o.optString("roleForUser", "Staff"),
+                shifts = o.optString("shifts", "Day / Night"),
+                staff = staff,
+                attendance = attMap,
+                admins = admins,
+                moderators = moderators,
+                approvals = approvals,
+                logs = logs
+            )
+        }
+}
+
+// --- Report Export Builders ---
+
+fun buildAttendanceCsv(company: Company): String {
+    val sb = StringBuilder()
+    sb.appendLine("Date,Staff,Role,Status,OT Hours,Fine (INR),Entry Time,Exit Time,Note,Marked By")
+    val dates = company.attendance.keys.sortedDescending()
+    dates.forEach { dt ->
+        val day = company.attendance[dt].orEmpty()
+        company.staff.forEach { st ->
+            val rec = day[st.id]
+            if (rec != null && rec.status.isNotEmpty()) {
+                val safeNote = rec.note.replace("\"", "\"\"")
+                sb.appendLine("$dt,\"${st.name}\",\"${st.role}\",${rec.status},${rec.ot},${rec.fine},\"${rec.entryTime}\",\"${rec.exitTime}\",\"$safeNote\",\"${rec.by}\"")
+            }
+        }
+    }
+    return sb.toString()
+}
+
+fun buildSalarySlipSummary(company: Company): String {
+    val sb = StringBuilder()
+    sb.appendLine("Factory Hazri - Salary Slip Summary")
+    sb.appendLine("Company: ${company.name} (${company.location})")
+    sb.appendLine("Generated: ${formatDateDisplay(getTodayIso())} ${getNowTime()}")
+    sb.appendLine("--------------------------------------------------")
+    company.staff.forEach { st ->
+        var p = 0; var d = 0; var h = 0; var ot = 0.0; var fine = 0.0
+        company.attendance.values.forEach { day ->
+            val rec = day[st.id] ?: return@forEach
+            when (rec.status) {
+                "P" -> p++
+                "D" -> d++
+                "H" -> h++
+            }
+            ot += rec.ot
+            fine += rec.fine
+        }
+        val adv = st.advances.sumOf { it.amount }
+        val shiftHrs = calculateDutyHours(st.shiftStart, st.shiftEnd).coerceAtLeast(1.0)
+        val units = p + d * 2.0 + h * 0.5
+        val earned: Double
+        val otPay: Double
+        if (st.salaryType == "daily") {
+            earned = units * st.salary
+            otPay = ot * (st.salary / shiftHrs)
+        } else {
+            val perDay = (st.salary / 30.0).roundToInt().toDouble()
+            earned = units * perDay
+            otPay = ot * (perDay / shiftHrs).roundToInt()
+        }
+        val net = (earned + otPay - fine - adv).coerceAtLeast(0.0)
+        sb.appendLine("${st.name} (${st.role})")
+        sb.appendLine("  P:$p  D:$d  H:$h  OT:${ot}h | Earned: ${formatInr(earned)} + OT: ${formatInr(otPay)} - Fine: ${formatInr(fine)} - Adv: ${formatInr(adv)}")
+        sb.appendLine("  Net Payable: ${formatInr(net)}")
+    }
+    return sb.toString()
+}
+
+fun buildGeoFenceLogReport(company: Company): String {
+    val sb = StringBuilder()
+    sb.appendLine("Date,Time,Action,Target,Actor,Details")
+    company.logs.filter { it.action.contains("GEO", ignoreCase = true) || it.action.contains("SELFIE", ignoreCase = true) }
+        .forEach { l ->
+            val note = l.note.replace("\"", "\"\"")
+            sb.appendLine("\"${l.date}\",\"${l.time}\",\"${l.action}\",\"${l.target}\",\"${l.actor}\",\"$note\"")
+        }
+    return sb.toString()
+}

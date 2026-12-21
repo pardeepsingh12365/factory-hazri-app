@@ -1,0 +1,2344 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AccessRole
+import com.example.data.AccountLookupResult
+import com.example.data.AdminUser
+import com.example.data.AdvanceEntry
+import com.example.data.AppScreen
+import com.example.data.AttendanceRecord
+import com.example.data.AttendanceTemplate
+import com.example.data.AuditLogEntry
+import com.example.data.BroadcastMessage
+import com.example.data.CloudSyncResult
+import com.example.data.CompaniesListResult
+import com.example.data.Company
+import com.example.data.DEV_PIN
+import com.example.data.DISCORD_URL
+import com.example.data.FIREBASE_PROJECT_ID
+import com.example.data.FactoryHazriDatabase
+import com.example.data.FactoryHazriRepository
+import com.example.data.FirebaseAuthResult
+import com.example.data.FirebaseRestClient
+import com.example.data.FirestoreDocResult
+import com.example.data.GeoFenceConfig
+import com.example.data.NetworkMonitor
+import com.example.data.OnboardingStep
+import com.example.data.PersistedAppState
+import com.example.data.StaffMember
+import com.example.data.StateJsonCodec
+import com.example.data.ThemeMode
+import com.example.data.UserProfile
+import com.example.data.buildAttendanceCsv
+import com.example.data.buildGeoFenceLogReport
+import com.example.data.buildSalarySlipSummary
+import com.example.data.calculateDutyHours
+import com.example.data.defaultNamedTemplates
+import com.example.data.diffDaysIso
+import com.example.data.formatDateDisplay
+import com.example.data.formatInr
+import com.example.data.getNowTime
+import com.example.data.getTodayIso
+import com.example.data.isOwnerEmail
+import com.example.data.isOwnerMobile
+import com.example.data.normalizeMobileDigits
+import com.example.data.sanitizeAttendanceForStaff
+import com.example.data.shiftDateIso
+import com.example.ui.localization.copyForLanguage
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.roundToInt
+
+data class AttDetailModalState(
+    val staff: StaffMember,
+    val targetDate: String,
+    val status: String,
+    val ot: String,
+    val fine: String,
+    val note: String
+)
+
+data class TodaySummary(
+    val present: Int = 0,
+    val absent: Int = 0,
+    val doubleShift: Int = 0,
+    val halfDay: Int = 0,
+    val otHours: Double = 0.0
+)
+
+data class ProfileHistoryRow(
+    val date: String,
+    val record: AttendanceRecord
+)
+
+data class StaffProfileStats(
+    val present: Int,
+    val absent: Int,
+    val doubleShift: Int,
+    val halfDay: Int,
+    val otHours: Double,
+    val fine: Double,
+    val totalAdvance: Double,
+    val earned: Double,
+    val otPay: Double,
+    val netPayable: Double,
+    val shiftHours: Double,
+    val history: List<ProfileHistoryRow>
+)
+
+private val EMPTY_COMPANY = Company(
+    id = "",
+    name = "",
+    location = "",
+    templates = defaultNamedTemplates(),
+    roleForUser = "Staff"
+)
+
+data class FactoryHazriUiState(
+    val isLoaded: Boolean = false,
+    val isAuthBusy: Boolean = false,
+    val isSyncBusy: Boolean = false,
+    val isWebhookBusy: Boolean = false,
+    val isCheckingAccess: Boolean = false,
+    val isVerifyingEmail: Boolean = false,
+    val emailVerificationSent: Boolean = false,
+    val isOfflineBlocked: Boolean = false,
+    val offlineErrorDetail: String = "",
+    val persisted: PersistedAppState = PersistedAppState(),
+    val screen: AppScreen = AppScreen.HOME,
+    val selectedDate: String = getTodayIso(),
+    val selectedStaffId: String? = null,
+    val profileTab: String = "attendance",
+    val profileSortAsc: Boolean = false,
+    val searchQuery: String = "",
+    val logFilter: String = "ALL",
+    val authError: String = "",
+    val cloudError: String = "",
+    val cloudStatus: String = "",
+    val toastMessage: String? = null,
+    val copiedDiscord: Boolean = false,
+    val devOverrideReason: String = "",
+    val jsonBackupText: String = "",
+    val attModal: AttDetailModalState? = null,
+    val editingStaff: StaffMember? = null,
+    val showAddStaff: Boolean = false,
+    val showAddAdmin: Boolean = false,
+    val showAddAdvance: Boolean = false,
+    val reportPreviewType: String? = null,
+    val reportPreviewTitle: String = "",
+    val reportPreviewContent: String = ""
+) {
+    val hasActiveCompany: Boolean
+        get() = persisted.activeCompanyId.isNotBlank() &&
+            persisted.companies.any { it.id == persisted.activeCompanyId }
+
+    val activeCompany: Company
+        get() = persisted.companies.find { it.id == persisted.activeCompanyId }
+            ?: EMPTY_COMPANY
+
+    val isOwnerAdmin: Boolean get() = persisted.isOwnerAdmin
+    val isFirebaseConfigured: Boolean get() = FirebaseRestClient.isConfigured()
+    val isGoogleConfigured: Boolean get() = FirebaseRestClient.isGoogleConfigured()
+
+    val isStaffRole: Boolean get() = persisted.accessRole == AccessRole.STAFF
+    val isDevRole: Boolean get() = isOwnerAdmin && persisted.accessRole == AccessRole.DEVELOPER
+    val canDeleteCompany: Boolean
+        get() = canDeleteCompany(activeCompany)
+
+    fun canDeleteCompany(company: Company): Boolean =
+        company.id.isNotBlank() && (
+            isOwnerAdmin ||
+                (company.creatorUid.isNotBlank() && company.creatorUid == persisted.authUid)
+            )
+
+    fun canEditCompany(company: Company): Boolean =
+        company.id.isNotBlank() && (
+            isOwnerAdmin ||
+                (company.creatorUid.isNotBlank() && company.creatorUid == persisted.authUid) ||
+                company.roleForUser.equals("Admin", ignoreCase = true)
+            )
+    val canManage: Boolean
+        get() = !isStaffRole && (
+            isOwnerAdmin ||
+                activeCompany.roleForUser.equals("Admin", ignoreCase = true) ||
+                activeCompany.roleForUser.equals("Moderator", ignoreCase = true) ||
+                activeCompany.creatorUid.isNotBlank() && activeCompany.creatorUid == persisted.authUid
+            )
+
+    val actorTag: String
+        get() {
+            val base = persisted.activeActor.ifBlank { persisted.userProfile.name.ifBlank { "User" } }
+            return if (isDevRole) "$base [DEV OVERRIDE]" else base
+        }
+
+    val activeTemplate: AttendanceTemplate?
+        get() = activeCompany.templates.find { it.id == activeCompany.activeTemplateId }
+            ?: activeCompany.templates.firstOrNull()
+
+    val currentSelfStaff: StaffMember?
+        get() = if (persisted.selfStaffId.isBlank()) null
+        else activeCompany.staff.find { it.id == persisted.selfStaffId }
+
+    val visibleStaffList: List<StaffMember>
+        get() = if (!isStaffRole) {
+            activeCompany.staff
+        } else {
+            val matched = if (persisted.selfStaffId.isNotBlank()) {
+                activeCompany.staff.filter { it.id == persisted.selfStaffId }
+            } else emptyList()
+            matched
+        }
+
+    val dayRecords: Map<String, AttendanceRecord>
+        get() = activeCompany.attendance[selectedDate].orEmpty()
+
+    val todaySummary: TodaySummary
+        get() {
+            var p = 0; var a = 0; var d = 0; var h = 0; var ot = 0.0
+            visibleStaffList.forEach { st ->
+                val rec = dayRecords[st.id] ?: return@forEach
+                when (rec.status) {
+                    "P" -> p++
+                    "A" -> a++
+                    "D" -> d++
+                    "H" -> h++
+                }
+                ot += rec.ot
+            }
+            return TodaySummary(p, a, d, h, ot)
+        }
+
+    val profileStaff: StaffMember?
+        get() = if (isStaffRole) currentSelfStaff
+        else activeCompany.staff.find { it.id == selectedStaffId }
+
+    fun computeProfileStats(staff: StaffMember): StaffProfileStats {
+        var p = 0; var a = 0; var d = 0; var h = 0; var ot = 0.0; var fine = 0.0
+        val allDates = (activeCompany.attendance.keys + selectedDate).toSet().toList()
+        val sortedDates = if (profileSortAsc) allDates.sorted() else allDates.sortedDescending()
+        val history = sortedDates.map { dt ->
+            val rawRec = activeCompany.attendance[dt]?.get(staff.id) ?: AttendanceRecord()
+            val rec = if (isStaffRole) sanitizeAttendanceForStaff(rawRec) else rawRec
+            when (rec.status) {
+                "P" -> p++
+                "A" -> a++
+                "D" -> d++
+                "H" -> h++
+            }
+            ot += rec.ot
+            fine += rec.fine
+            ProfileHistoryRow(dt, rec)
+        }
+        val adv = staff.advances.sumOf { it.amount }
+        val shiftHrs = calculateDutyHours(staff.shiftStart, staff.shiftEnd).coerceAtLeast(1.0)
+        val units = p + d * 2.0 + h * 0.5
+        val earned: Double
+        val otPay: Double
+        if (staff.salaryType == "daily") {
+            earned = units * staff.salary
+            otPay = ot * (staff.salary / shiftHrs)
+        } else {
+            val perDay = (staff.salary / 30.0).roundToInt().toDouble()
+            earned = units * perDay
+            otPay = ot * (perDay / shiftHrs).roundToInt()
+        }
+        val net = (earned + otPay - fine - adv).coerceAtLeast(0.0)
+        return StaffProfileStats(
+            present = p,
+            absent = a,
+            doubleShift = d,
+            halfDay = h,
+            otHours = ot,
+            fine = fine,
+            totalAdvance = adv,
+            earned = earned,
+            otPay = otPay,
+            netPayable = net,
+            shiftHours = shiftHrs,
+            history = history
+        )
+    }
+}
+
+class FactoryHazriViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository: FactoryHazriRepository by lazy {
+        val db = FactoryHazriDatabase.getInstance(application)
+        FactoryHazriRepository(db.appStateDao())
+    }
+
+    private val _uiState = MutableStateFlow(FactoryHazriUiState())
+    val uiState: StateFlow<FactoryHazriUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val prefs = withContext(Dispatchers.IO) { repository.loadOrSeed() }
+            val online = NetworkMonitor.isOnline(getApplication())
+            _uiState.update {
+                it.copy(
+                    isLoaded = true,
+                    persisted = prefs.copy(
+                        companies = emptyList(),
+                        activeCompanyId = "",
+                        selfStaffId = "",
+                        onboardingStep = OnboardingStep.AUTH
+                    ),
+                    isOfflineBlocked = !online,
+                    offlineErrorDetail = if (!online) "No Internet connection detected. Connect to the internet and tap Retry." else ""
+                )
+            }
+        }
+    }
+
+    private fun savePrefsOnly(next: PersistedAppState) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveState(next)
+        }
+    }
+
+    private fun updateMemoryState(transform: (PersistedAppState) -> PersistedAppState) {
+        val next = transform(_uiState.value.persisted)
+        _uiState.update { it.copy(persisted = next) }
+        savePrefsOnly(next)
+    }
+
+    fun retryConnection() {
+        val online = NetworkMonitor.isOnline(getApplication())
+        if (!online) {
+            _uiState.update {
+                it.copy(
+                    isOfflineBlocked = true,
+                    offlineErrorDetail = "No Internet connection. Please turn on Wi-Fi or mobile data and tap Retry."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isOfflineBlocked = false, offlineErrorDetail = "", cloudError = "") }
+        val p = _uiState.value.persisted
+        if (p.authIdToken.isNotBlank() && p.authUid.isNotBlank()) {
+            if (!p.userProfile.emailVerified || p.userProfile.phone.length < 10) {
+                refreshVerificationAndRoute()
+            } else {
+                loadCompaniesAndRoute(p.authUid, p.authIdToken, p.userProfile.phone, p.isOwnerAdmin)
+            }
+        }
+    }
+
+    private fun ensureOnlineOrBlock(isRead: Boolean): Boolean {
+        if (!NetworkMonitor.isOnline(getApplication())) {
+            val msg = "No Internet connection. ${if (isRead) "Unable to load live data from Firestore." else "Changes were NOT saved."}"
+            _uiState.update {
+                if (isRead) {
+                    it.copy(
+                        isOfflineBlocked = true,
+                        offlineErrorDetail = msg,
+                        persisted = it.persisted.copy(companies = emptyList(), activeCompanyId = "", selfStaffId = "")
+                    )
+                } else {
+                    it.copy(cloudStatus = "", cloudError = msg)
+                }
+            }
+            showToast("No Internet")
+            return false
+        }
+        return true
+    }
+
+    fun showToast(message: String) {
+        _uiState.update { it.copy(toastMessage = message) }
+        viewModelScope.launch {
+            delay(2800)
+            _uiState.update { cur ->
+                if (cur.toastMessage == message) cur.copy(toastMessage = null) else cur
+            }
+        }
+    }
+
+    fun clearAuthError() = _uiState.update { it.copy(authError = "") }
+    fun clearCloudError() = _uiState.update { it.copy(cloudError = "") }
+    fun clearCloudStatus() = _uiState.update { it.copy(cloudStatus = "") }
+
+    // --- Theme & Language (Client-only prefs) ---
+    fun cycleThemeMode() {
+        val next = when (_uiState.value.persisted.themeMode) {
+            ThemeMode.SYSTEM -> ThemeMode.DAY
+            ThemeMode.DAY -> ThemeMode.NIGHT
+            ThemeMode.NIGHT -> ThemeMode.SYSTEM
+        }
+        updateMemoryState { it.copy(themeMode = next) }
+        showToast("Theme: ${next.id.replaceFirstChar { it.uppercase() }}")
+    }
+
+    fun setThemeMode(mode: ThemeMode) = updateMemoryState { it.copy(themeMode = mode) }
+
+    fun setLanguage(langId: String) {
+        updateMemoryState { it.copy(lang = langId) }
+        val copy = copyForLanguage(langId)
+        showToast("${copy.language} updated")
+    }
+
+    // --- Navigation ---
+    fun navigateTo(screen: AppScreen) {
+        val s = _uiState.value
+        val allowed = when {
+            screen == AppScreen.DEV -> s.isDevRole
+            s.isStaffRole -> screen in setOf(AppScreen.HOME, AppScreen.SELF, AppScreen.LOCATIONS, AppScreen.SETTINGS)
+            else -> true
+        }
+        if (!allowed) {
+            showToast("Restricted access")
+            return
+        }
+        _uiState.update { it.copy(screen = screen) }
+        if (s.hasActiveCompany && screen in setOf(AppScreen.HOME, AppScreen.ATTENDANCE, AppScreen.STAFF, AppScreen.LOCATIONS, AppScreen.SELF, AppScreen.PROFILE, AppScreen.LOGS)) {
+            refreshActiveCompanyFromServer(silentOnSuccess = true)
+        }
+    }
+
+    fun goBack() {
+        val s = _uiState.value
+        val target = when {
+            s.screen == AppScreen.PROFILE -> AppScreen.STAFF
+            s.isStaffRole -> AppScreen.SELF
+            else -> AppScreen.HOME
+        }
+        _uiState.update { it.copy(screen = target) }
+    }
+
+    fun openStaffProfile(staffId: String) {
+        _uiState.update { it.copy(selectedStaffId = staffId, profileTab = "attendance", screen = AppScreen.PROFILE) }
+    }
+
+    fun setProfileTab(tab: String) = _uiState.update { it.copy(profileTab = tab) }
+    fun toggleProfileSort() = _uiState.update { it.copy(profileSortAsc = !it.profileSortAsc) }
+    fun selectSelfStaff(staffId: String) {
+        if (!_uiState.value.isOwnerAdmin) return
+        updateMemoryState { it.copy(selfStaffId = staffId) }
+    }
+
+    fun setOnboardingStep(step: OnboardingStep) {
+        updateMemoryState { it.copy(onboardingStep = step) }
+    }
+
+    fun signOut() {
+        updateMemoryState {
+            it.copy(
+                onboardingStep = OnboardingStep.AUTH,
+                isOwnerAdmin = false,
+                authUid = "",
+                authIdToken = "",
+                accessRole = AccessRole.STAFF,
+                devUnlocked = false,
+                selfStaffId = "",
+                companies = emptyList(),
+                activeCompanyId = "",
+                activeActor = "",
+                broadcasts = emptyList(),
+                userProfile = UserProfile()
+            )
+        }
+        _uiState.update {
+            it.copy(
+                screen = AppScreen.HOME,
+                authError = "",
+                cloudError = "",
+                cloudStatus = "",
+                isOfflineBlocked = false,
+                offlineErrorDetail = "",
+                emailVerificationSent = false,
+                selectedStaffId = null
+            )
+        }
+        showToast("Signed out")
+    }
+
+    fun setAccessRole(role: AccessRole) {
+        if (!_uiState.value.isOwnerAdmin) return
+        updateMemoryState { it.copy(accessRole = role) }
+        _uiState.update { cur ->
+            val nextScreen = when {
+                role == AccessRole.STAFF -> AppScreen.SELF
+                cur.screen == AppScreen.SELF || cur.screen == AppScreen.LOGS -> AppScreen.HOME
+                else -> cur.screen
+            }
+            cur.copy(screen = nextScreen)
+        }
+        showToast("Role View: ${role.displayLabel}")
+    }
+
+    fun setSearchQuery(q: String) = _uiState.update { it.copy(searchQuery = q) }
+    fun setLogFilter(filter: String) = _uiState.update { it.copy(logFilter = filter) }
+    fun shiftSelectedDate(delta: Int) {
+        val cur = _uiState.value.selectedDate
+        val next = shiftDateIso(cur, delta)
+        val today = getTodayIso()
+        if (next > today) {
+            showToast("Future date attendance is not allowed")
+            _uiState.update { it.copy(selectedDate = today) }
+            return
+        }
+        _uiState.update { it.copy(selectedDate = next) }
+    }
+
+    // --- 1. Google Account Picker Sign-In (CredentialManager -> Firebase Auth accounts:signInWithIdp) ---
+    fun signInWithGoogle(activityContext: Context) {
+        if (!NetworkMonitor.isOnline(getApplication())) {
+            _uiState.update { it.copy(authError = "No Internet connection. Connect to the internet to sign in with Google.") }
+            return
+        }
+        if (!FirebaseRestClient.isConfigured()) {
+            _uiState.update { it.copy(authError = "Firebase API key missing. Configure VITE_FIREBASE_API_KEY / FIREBASE_WEB_API_KEY in Secrets.") }
+            return
+        }
+        val webClientId = FirebaseRestClient.googleWebClientId()
+        if (webClientId.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    authError = "Google Account Picker requires GOOGLE_WEB_CLIENT_ID (Web OAuth Client ID from hazari-app-cd06a) in AI Studio Secrets."
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isAuthBusy = true, authError = "", cloudError = "") }
+
+        viewModelScope.launch {
+            try {
+                val cm = CredentialManager.create(activityContext)
+                val option = GetSignInWithGoogleOption.Builder(webClientId).build()
+                val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+                val result = cm.getCredential(activityContext, request)
+                val cred = result.credential
+                if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                    when (val authRes = FirebaseRestClient.signInWithGoogleIdToken(googleCred.idToken)) {
+                        is FirebaseAuthResult.Success -> {
+                            handleAuthenticatedSession(
+                                uid = authRes.uid,
+                                idToken = authRes.idToken,
+                                email = authRes.email,
+                                displayName = authRes.displayName.ifBlank { googleCred.displayName.orEmpty() },
+                                emailVerified = authRes.emailVerified,
+                                initialPhone = ""
+                            )
+                        }
+                        is FirebaseAuthResult.Error -> {
+                            _uiState.update { it.copy(isAuthBusy = false, authError = authRes.message) }
+                        }
+                        FirebaseAuthResult.NotConfigured -> {
+                            _uiState.update { it.copy(isAuthBusy = false, authError = "Firebase API key missing.") }
+                        }
+                    }
+                } else {
+                    _uiState.update { it.copy(isAuthBusy = false, authError = "Unexpected Google credential type received.") }
+                }
+            } catch (_: GetCredentialCancellationException) {
+                _uiState.update { it.copy(isAuthBusy = false, authError = "") }
+            } catch (e: GetCredentialException) {
+                _uiState.update {
+                    it.copy(isAuthBusy = false, authError = "Google Sign-In failed: ${e.message ?: e.type}")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isAuthBusy = false, authError = "Google Sign-In error: ${e.message ?: "Unknown error"}")
+                }
+            }
+        }
+    }
+
+    // --- 2. Mobile/Email + Password Auth (Strict Firebase Auth, Zero local fallback) ---
+    fun login(mobileOrEmailRaw: String, password: String) {
+        if (!NetworkMonitor.isOnline(getApplication())) {
+            _uiState.update { it.copy(authError = "No Internet connection. Cannot sign in offline.") }
+            return
+        }
+        val trimmed = mobileOrEmailRaw.trim()
+        val isEmailInput = trimmed.contains("@")
+        val cleanDigits = normalizeMobileDigits(trimmed)
+
+        if (!isEmailInput && cleanDigits.length < 10) {
+            _uiState.update { it.copy(authError = "Enter a valid 10-digit mobile number or email.") }
+            return
+        }
+        if (password.isBlank()) {
+            _uiState.update { it.copy(authError = "Enter your password.") }
+            return
+        }
+        if (!FirebaseRestClient.isConfigured()) {
+            _uiState.update {
+                it.copy(authError = "Firebase API key missing. Set VITE_FIREBASE_API_KEY or FIREBASE_WEB_API_KEY in AI Studio Secrets.")
+            }
+            return
+        }
+
+        val authEmail = if (isEmailInput) trimmed.lowercase() else FirebaseRestClient.mobileToAuthEmail(cleanDigits)
+        _uiState.update { it.copy(isAuthBusy = true, authError = "", cloudError = "") }
+
+        viewModelScope.launch {
+            when (val res = FirebaseRestClient.signInWithEmailPassword(authEmail, password)) {
+                is FirebaseAuthResult.Success -> {
+                    handleAuthenticatedSession(
+                        uid = res.uid,
+                        idToken = res.idToken,
+                        email = res.email,
+                        displayName = res.displayName,
+                        emailVerified = res.emailVerified,
+                        initialPhone = if (!isEmailInput) cleanDigits else ""
+                    )
+                }
+                is FirebaseAuthResult.Error -> {
+                    _uiState.update { it.copy(isAuthBusy = false, authError = res.message) }
+                }
+                FirebaseAuthResult.NotConfigured -> {
+                    _uiState.update { it.copy(isAuthBusy = false, authError = "Firebase API key missing.") }
+                }
+            }
+        }
+    }
+
+    fun registerAccount(name: String, mobileRaw: String, email: String, password: String, confirm: String) {
+        if (!NetworkMonitor.isOnline(getApplication())) {
+            _uiState.update { it.copy(authError = "No Internet connection. Cannot create account offline.") }
+            return
+        }
+        val cleanDigits = normalizeMobileDigits(mobileRaw)
+        when {
+            name.isBlank() -> return _uiState.update { it.copy(authError = "Please enter full name.") }
+            cleanDigits.length < 10 -> return _uiState.update { it.copy(authError = "Enter a valid 10-digit mobile number.") }
+            password.length < 6 -> return _uiState.update { it.copy(authError = "Password must be at least 6 characters.") }
+            password != confirm -> return _uiState.update { it.copy(authError = "Passwords do not match.") }
+        }
+        if (!FirebaseRestClient.isConfigured()) {
+            _uiState.update {
+                it.copy(authError = "Firebase API key missing. Set VITE_FIREBASE_API_KEY or FIREBASE_WEB_API_KEY in AI Studio Secrets.")
+            }
+            return
+        }
+
+        val authEmail = email.trim().ifBlank { FirebaseRestClient.mobileToAuthEmail(cleanDigits) }.lowercase()
+        _uiState.update { it.copy(isAuthBusy = true, authError = "", cloudError = "") }
+
+        viewModelScope.launch {
+            when (val res = FirebaseRestClient.signUpWithEmailPassword(authEmail, password)) {
+                is FirebaseAuthResult.Success -> {
+                    val isOwner = isOwnerEmail(authEmail) || isOwnerMobile(cleanDigits)
+                    FirebaseRestClient.saveUserProfileFull(
+                        uid = res.uid,
+                        idToken = res.idToken,
+                        email = authEmail,
+                        emailVerified = res.emailVerified,
+                        phone = cleanDigits,
+                        role = if (isOwner) "admin" else "staff",
+                        companyId = "",
+                        name = name.trim()
+                    )
+                    handleAuthenticatedSession(
+                        uid = res.uid,
+                        idToken = res.idToken,
+                        email = authEmail,
+                        displayName = name.trim(),
+                        emailVerified = res.emailVerified,
+                        initialPhone = cleanDigits
+                    )
+                }
+                is FirebaseAuthResult.Error -> {
+                    _uiState.update { it.copy(isAuthBusy = false, authError = res.message) }
+                }
+                FirebaseAuthResult.NotConfigured -> {
+                    _uiState.update { it.copy(isAuthBusy = false, authError = "Firebase API key missing.") }
+                }
+            }
+        }
+    }
+
+    private suspend fun handleAuthenticatedSession(
+        uid: String,
+        idToken: String,
+        email: String,
+        displayName: String,
+        emailVerified: Boolean,
+        initialPhone: String
+    ) {
+        // Fresh server lookup for authoritative emailVerified status
+        val lookup = FirebaseRestClient.lookupAccount(idToken)
+        val serverEmailVerified = if (lookup is AccountLookupResult.Success) lookup.info.emailVerified else emailVerified
+        val serverEmail = if (lookup is AccountLookupResult.Success) lookup.info.email.ifBlank { email } else email
+        val serverName = if (lookup is AccountLookupResult.Success) lookup.info.displayName.ifBlank { displayName } else displayName
+
+        val profileRes = FirebaseRestClient.loadUserProfileResult(uid, idToken)
+        if (profileRes is FirestoreDocResult.Error) {
+            _uiState.update {
+                it.copy(
+                    isAuthBusy = false,
+                    isOfflineBlocked = true,
+                    offlineErrorDetail = "No Internet or Firestore read failed while checking users/$uid:\n${profileRes.message}"
+                )
+            }
+            return
+        }
+
+        val fields = (profileRes as? FirestoreDocResult.Success)?.doc?.optJSONObject("fields")
+        val storedPhone = normalizeMobileDigits(fields?.optJSONObject("phone")?.optString("stringValue").orEmpty())
+        val storedName = fields?.optJSONObject("name")?.optString("stringValue").orEmpty()
+        val storedCompanyId = fields?.optJSONObject("companyId")?.optString("stringValue").orEmpty()
+        val storedRole = fields?.optJSONObject("role")?.optString("stringValue").orEmpty().ifBlank { "staff" }
+
+        val effectivePhone = storedPhone.ifBlank { initialPhone }
+        val effectiveName = storedName.ifBlank { serverName.ifBlank { "User" } }
+        val ownerCheck = isOwnerEmail(serverEmail) || isOwnerMobile(effectivePhone)
+
+        // Note: For synthetic <digits>@factoryhazri.app accounts, Firebase Console cannot receive real emails.
+        // For Google/real email accounts, strictly enforce server emailVerified == true.
+        val isSyntheticPhoneEmail = serverEmail.endsWith("@factoryhazri.app", ignoreCase = true)
+        val needsEmailVerification = !serverEmailVerified && !isSyntheticPhoneEmail
+        val effectiveVerified = serverEmailVerified || (isSyntheticPhoneEmail && ownerCheck)
+
+        val profile = UserProfile(
+            uid = uid,
+            name = effectiveName,
+            phone = if (ownerCheck) "" else effectivePhone,
+            email = if (ownerCheck) "" else serverEmail,
+            emailVerified = effectiveVerified,
+            role = if (ownerCheck) "admin" else storedRole,
+            companyId = storedCompanyId,
+            isOwner = ownerCheck
+        )
+
+        updateMemoryState {
+            it.copy(
+                authUid = uid,
+                authIdToken = idToken,
+                isOwnerAdmin = ownerCheck,
+                userProfile = profile,
+                activeActor = effectiveName,
+                accessRole = if (ownerCheck) AccessRole.ADMIN else AccessRole.STAFF,
+                devUnlocked = false,
+                companies = emptyList(),
+                activeCompanyId = "",
+                selfStaffId = ""
+            )
+        }
+
+        // Compulsory 10-digit mobile AND verified email gate before company selection/creation
+        if (effectivePhone.length != 10 || needsEmailVerification || (!effectiveVerified && !isSyntheticPhoneEmail)) {
+            _uiState.update {
+                it.copy(
+                    isAuthBusy = false,
+                    authError = "",
+                    cloudError = "",
+                    isOfflineBlocked = false,
+                    persisted = it.persisted.copy(
+                        onboardingStep = OnboardingStep.VERIFY_PROFILE,
+                        userProfile = profile.copy(phone = if (ownerCheck) "" else effectivePhone)
+                    )
+                )
+            }
+            return
+        }
+
+        // Ensure users/{uid} exists with normalized fields
+        val saveRes = FirebaseRestClient.saveUserProfileFull(
+            uid = uid,
+            idToken = idToken,
+            email = serverEmail,
+            emailVerified = effectiveVerified,
+            phone = effectivePhone,
+            role = if (ownerCheck) "admin" else storedRole,
+            companyId = storedCompanyId,
+            name = effectiveName
+        )
+        if (saveRes is CloudSyncResult.Error) {
+            _uiState.update {
+                it.copy(
+                    isAuthBusy = false,
+                    isOfflineBlocked = true,
+                    offlineErrorDetail = "No Internet or Firestore write failed for users/$uid:\n${saveRes.message}"
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isAuthBusy = false, authError = "", isOfflineBlocked = false) }
+        loadCompaniesAndRoute(uid, idToken, effectivePhone, ownerCheck)
+    }
+
+    // --- 3. Compulsory Mobile + Email Verification Actions ---
+    fun sendVerificationEmail() {
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        val token = _uiState.value.persisted.authIdToken
+        if (token.isBlank()) {
+            _uiState.update { it.copy(cloudError = "Missing Auth session. Please sign in again.") }
+            return
+        }
+        _uiState.update { it.copy(isVerifyingEmail = true, cloudError = "") }
+        viewModelScope.launch {
+            val res = FirebaseRestClient.sendEmailVerification(token)
+            when (res) {
+                is CloudSyncResult.Success -> {
+                    _uiState.update { it.copy(isVerifyingEmail = false, emailVerificationSent = true, cloudStatus = res.message) }
+                    showToast("Verification email sent")
+                }
+                is CloudSyncResult.Error -> {
+                    _uiState.update { it.copy(isVerifyingEmail = false, cloudError = res.message) }
+                }
+                else -> _uiState.update { it.copy(isVerifyingEmail = false, cloudError = "Could not send verification email.") }
+            }
+        }
+    }
+
+    fun refreshVerificationAndRoute() {
+        if (!ensureOnlineOrBlock(isRead = true)) return
+        val s = _uiState.value
+        val token = s.persisted.authIdToken
+        val uid = s.persisted.authUid
+        if (token.isBlank() || uid.isBlank()) return
+        _uiState.update { it.copy(isVerifyingEmail = true, cloudError = "") }
+        viewModelScope.launch {
+            val lookup = FirebaseRestClient.lookupAccount(token)
+            when (lookup) {
+                is AccountLookupResult.Success -> {
+                    val verified = lookup.info.emailVerified
+                    val updatedProfile = s.persisted.userProfile.copy(
+                        emailVerified = verified,
+                        email = if (s.isOwnerAdmin) "" else lookup.info.email.ifBlank { s.persisted.userProfile.email }
+                    )
+                    updateMemoryState { it.copy(userProfile = updatedProfile) }
+                    _uiState.update { it.copy(isVerifyingEmail = false) }
+                    if (verified) {
+                        showToast("Email verified!")
+                        if (updatedProfile.phone.length == 10) {
+                            completeVerifyProfile(updatedProfile.name, updatedProfile.phone)
+                        }
+                    } else {
+                        _uiState.update { it.copy(cloudError = "Email is not verified yet. Open the link in your inbox and try again.") }
+                    }
+                }
+                is AccountLookupResult.Error -> {
+                    _uiState.update { it.copy(isVerifyingEmail = false, cloudError = lookup.message) }
+                }
+            }
+        }
+    }
+
+    fun completeVerifyProfile(nameInput: String, mobileRaw: String) {
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        val s = _uiState.value
+        val cleanPhone = normalizeMobileDigits(mobileRaw)
+        if (cleanPhone.length != 10) {
+            _uiState.update { it.copy(cloudError = "Enter a valid compulsory 10-digit mobile number.") }
+            return
+        }
+        val uid = s.persisted.authUid
+        val token = s.persisted.authIdToken
+        val ownerCheck = s.isOwnerAdmin || isOwnerMobile(cleanPhone)
+        val isSynthetic = s.persisted.userProfile.email.endsWith("@factoryhazri.app", ignoreCase = true)
+        val emailVerified = s.persisted.userProfile.emailVerified || (isSynthetic && ownerCheck)
+        if (!emailVerified && !isSynthetic) {
+            _uiState.update { it.copy(cloudError = "Please verify your email address before continuing.") }
+            return
+        }
+        val finalName = nameInput.trim().ifBlank { s.persisted.userProfile.name.ifBlank { "User" } }
+        val emailToSave = if (ownerCheck && s.persisted.userProfile.email.isBlank()) {
+            FirebaseRestClient.mobileToAuthEmail(cleanPhone)
+        } else s.persisted.userProfile.email
+
+        _uiState.update { it.copy(isVerifyingEmail = true, cloudError = "") }
+        viewModelScope.launch {
+            val res = FirebaseRestClient.saveUserProfileFull(
+                uid = uid,
+                idToken = token,
+                email = emailToSave,
+                emailVerified = emailVerified,
+                phone = cleanPhone,
+                role = if (ownerCheck) "admin" else "staff",
+                companyId = s.persisted.userProfile.companyId,
+                name = finalName
+            )
+            when (res) {
+                is CloudSyncResult.Success -> {
+                    val updatedProfile = s.persisted.userProfile.copy(
+                        uid = uid,
+                        name = finalName,
+                        phone = if (ownerCheck) "" else cleanPhone,
+                        emailVerified = emailVerified,
+                        isOwner = ownerCheck
+                    )
+                    updateMemoryState {
+                        it.copy(
+                            userProfile = updatedProfile,
+                            isOwnerAdmin = ownerCheck,
+                            activeActor = finalName
+                        )
+                    }
+                    _uiState.update { it.copy(isVerifyingEmail = false, cloudError = "") }
+                    loadCompaniesAndRoute(uid, token, cleanPhone, ownerCheck)
+                }
+                is CloudSyncResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isVerifyingEmail = false,
+                            cloudError = "Firestore users/$uid write failed: ${res.message}"
+                        )
+                    }
+                }
+                else -> _uiState.update { it.copy(isVerifyingEmail = false, cloudError = "Firebase not configured.") }
+            }
+        }
+    }
+
+    // --- 4. Company Gate (Strict server query — NO unassigned / default company access) ---
+    fun loadCompaniesAndRoute(uid: String, idToken: String, normalizedPhone: String, isOwner: Boolean) {
+        if (!ensureOnlineOrBlock(isRead = true)) return
+        _uiState.update { it.copy(isCheckingAccess = true, isOfflineBlocked = false, cloudError = "") }
+        viewModelScope.launch {
+            when (val res = FirebaseRestClient.listAllCompanies(idToken)) {
+                is CompaniesListResult.Success -> {
+                    val phoneNorm = normalizeMobileDigits(normalizedPhone)
+                    val matched = res.companies.mapNotNull { c ->
+                        val isCreator = c.creatorUid.isNotBlank() && c.creatorUid == uid
+                        val isAdminMatch = c.admins.any { ad ->
+                            (ad.uid.isNotBlank() && ad.uid == uid) ||
+                                (phoneNorm.length == 10 && normalizeMobileDigits(ad.phone) == phoneNorm) ||
+                                (isOwner && ad.phone.equals("Protected", ignoreCase = true))
+                        }
+                        val isModMatch = c.moderators.any { md ->
+                            (md.uid.isNotBlank() && md.uid == uid) ||
+                                (phoneNorm.length == 10 && normalizeMobileDigits(md.phone) == phoneNorm)
+                        }
+                        val staffMatch = c.staff.find { st ->
+                            (st.uid.isNotBlank() && st.uid == uid) ||
+                                (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
+                        }
+
+                        when {
+                            isCreator || isAdminMatch || isOwner -> c.copy(roleForUser = "Admin")
+                            isModMatch -> c.copy(roleForUser = "Moderator")
+                            staffMatch != null -> c.copy(roleForUser = "Staff")
+                            else -> null
+                        }
+                    }
+
+                    if (matched.isEmpty()) {
+                        // NEVER show Gangotri Pipes or any existing company!
+                        updateMemoryState {
+                            it.copy(
+                                companies = emptyList(),
+                                activeCompanyId = "",
+                                selfStaffId = "",
+                                onboardingStep = OnboardingStep.CREATE_COMPANY
+                            )
+                        }
+                        _uiState.update { it.copy(isCheckingAccess = false, isOfflineBlocked = false) }
+                    } else if (matched.size == 1 && matched.first().roleForUser.equals("Staff", ignoreCase = true)) {
+                        val only = matched.first()
+                        val staffRow = only.staff.find { st ->
+                            (st.uid.isNotBlank() && st.uid == uid) ||
+                                (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
+                        }
+                        updateMemoryState {
+                            it.copy(
+                                companies = listOf(only),
+                                activeCompanyId = only.id,
+                                selfStaffId = staffRow?.id.orEmpty(),
+                                accessRole = AccessRole.STAFF,
+                                onboardingStep = OnboardingStep.APP
+                            )
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isCheckingAccess = false,
+                                isOfflineBlocked = false,
+                                screen = AppScreen.SELF
+                            )
+                        }
+                    } else {
+                        updateMemoryState {
+                            it.copy(
+                                companies = matched,
+                                activeCompanyId = "",
+                                selfStaffId = "",
+                                onboardingStep = OnboardingStep.COMPANY
+                            )
+                        }
+                        _uiState.update { it.copy(isCheckingAccess = false, isOfflineBlocked = false) }
+                    }
+                }
+                is CompaniesListResult.Error -> {
+                    updateMemoryState {
+                        it.copy(companies = emptyList(), activeCompanyId = "", selfStaffId = "")
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isCheckingAccess = false,
+                            isOfflineBlocked = true,
+                            offlineErrorDetail = "No Internet or Firestore read failed:\n${res.message}"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshActiveCompanyFromServer(silentOnSuccess: Boolean = false) {
+        val s = _uiState.value
+        val compId = s.persisted.activeCompanyId
+        val token = s.persisted.authIdToken
+        if (compId.isBlank() || token.isBlank()) return
+        if (!ensureOnlineOrBlock(isRead = true)) return
+
+        _uiState.update { it.copy(isSyncBusy = true, cloudError = "") }
+        viewModelScope.launch {
+            when (val res = FirebaseRestClient.pullCompanySnapshot(compId, token)) {
+                is CloudSyncResult.DataLoaded -> {
+                    val parsed = StateJsonCodec.decodeCompaniesJson(res.payloadJson)?.firstOrNull()
+                    if (parsed != null) {
+                        val preservedRole = s.activeCompany.roleForUser
+                        val refreshed = parsed.copy(roleForUser = preservedRole)
+                        updateMemoryState { p ->
+                            p.copy(companies = p.companies.map { if (it.id == refreshed.id) refreshed else it })
+                        }
+                        _uiState.update { it.copy(isSyncBusy = false, isOfflineBlocked = false, cloudError = "") }
+                        if (!silentOnSuccess) showToast("Refreshed from Firestore server")
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSyncBusy = false,
+                                isOfflineBlocked = true,
+                                offlineErrorDetail = "Firestore returned unreadable data for hazari_companies/$compId."
+                            )
+                        }
+                    }
+                }
+                is CloudSyncResult.Error -> {
+                    updateMemoryState { it.copy(companies = emptyList(), activeCompanyId = "", selfStaffId = "") }
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            isOfflineBlocked = true,
+                            offlineErrorDetail = "No Internet or Firestore read failed:\n${res.message}"
+                        )
+                    }
+                }
+                else -> _uiState.update { it.copy(isSyncBusy = false) }
+            }
+        }
+    }
+
+    fun selectCompany(companyId: String) {
+        val s = _uiState.value
+        val comp = s.persisted.companies.find { it.id == companyId } ?: return
+        val uid = s.persisted.authUid
+        val phoneNorm = normalizeMobileDigits(s.persisted.userProfile.phone)
+        val isManager = s.isOwnerAdmin ||
+            comp.roleForUser.equals("Admin", ignoreCase = true) ||
+            comp.roleForUser.equals("Moderator", ignoreCase = true) ||
+            comp.creatorUid == uid
+        val staffMatch = comp.staff.find { st ->
+            (st.uid.isNotBlank() && st.uid == uid) ||
+                (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
+        }
+        val nextRole = when {
+            s.isOwnerAdmin -> s.persisted.accessRole
+            isManager -> if (comp.roleForUser.equals("Moderator", ignoreCase = true)) AccessRole.MODERATOR else AccessRole.ADMIN
+            else -> AccessRole.STAFF
+        }
+        updateMemoryState {
+            it.copy(
+                activeCompanyId = companyId,
+                selfStaffId = staffMatch?.id.orEmpty(),
+                accessRole = nextRole,
+                onboardingStep = OnboardingStep.APP
+            )
+        }
+        _uiState.update {
+            it.copy(
+                selectedStaffId = null,
+                screen = if (nextRole == AccessRole.STAFF) AppScreen.SELF else AppScreen.HOME
+            )
+        }
+        refreshActiveCompanyFromServer(silentOnSuccess = true)
+    }
+
+    fun createCompany(name: String, location: String, shifts: String = "Day / Night") {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            _uiState.update { it.copy(cloudError = "Enter a valid company name.") }
+            return
+        }
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        val s = _uiState.value
+        val uid = s.persisted.authUid
+        val token = s.persisted.authIdToken
+        if (uid.isBlank() || token.isBlank()) {
+            _uiState.update { it.copy(cloudError = "Missing Firebase Auth session. Sign in again.") }
+            return
+        }
+        val creatorPhone = if (s.isOwnerAdmin && s.persisted.userProfile.phone.isBlank()) {
+            "Protected"
+        } else normalizeMobileDigits(s.persisted.userProfile.phone)
+        val creatorName = s.persisted.userProfile.name.ifBlank { "Admin" }
+        val newId = "comp_${System.currentTimeMillis()}"
+        val creatorAdmin = AdminUser(
+            id = "ad_${uid.take(8)}",
+            uid = uid,
+            name = creatorName,
+            phone = creatorPhone,
+            role = "Admin"
+        )
+        val newComp = Company(
+            id = newId,
+            name = cleanName,
+            location = location.trim().ifBlank { "Main Plant" },
+            creatorUid = uid,
+            templates = defaultNamedTemplates(),
+            activeTemplateId = "tpl_geo_shift",
+            roleForUser = "Admin",
+            shifts = shifts.trim().ifBlank { "Day / Night" },
+            admins = listOf(creatorAdmin),
+            logs = listOf(
+                AuditLogEntry(
+                    id = "c_init_${System.currentTimeMillis()}",
+                    action = "Company Created",
+                    target = cleanName,
+                    actor = creatorName,
+                    date = formatDateDisplay(getTodayIso()),
+                    time = getNowTime(),
+                    note = "Firestore: hazari_companies/$newId"
+                )
+            )
+        )
+
+        _uiState.update { it.copy(isSyncBusy = true, cloudError = "", cloudStatus = "Creating hazari_companies/$newId...") }
+        viewModelScope.launch {
+            val payload = StateJsonCodec.encodeCompaniesJsonPretty(listOf(newComp))
+            val createRes = FirebaseRestClient.pushCompanySnapshot(newId, token, payload, creatorUid = uid, name = cleanName)
+            when (createRes) {
+                is CloudSyncResult.Success -> {
+                    val userUpdate = FirebaseRestClient.saveUserProfileFull(
+                        uid = uid,
+                        idToken = token,
+                        email = s.persisted.userProfile.email,
+                        emailVerified = s.persisted.userProfile.emailVerified,
+                        phone = if (creatorPhone == "Protected") "" else creatorPhone,
+                        role = "admin",
+                        companyId = newId,
+                        name = creatorName
+                    )
+                    if (userUpdate is CloudSyncResult.Error) {
+                        _uiState.update {
+                            it.copy(
+                                isSyncBusy = false,
+                                cloudStatus = "",
+                                cloudError = "Company created, but users/$uid update failed: ${userUpdate.message}"
+                            )
+                        }
+                        return@launch
+                    }
+                    updateMemoryState {
+                        it.copy(
+                            companies = listOf(newComp) + it.companies,
+                            activeCompanyId = newId,
+                            accessRole = if (it.isOwnerAdmin) it.accessRole else AccessRole.ADMIN,
+                            userProfile = it.userProfile.copy(role = "admin", companyId = newId),
+                            onboardingStep = OnboardingStep.APP
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            cloudError = "",
+                            cloudStatus = "Created hazari_companies/$newId",
+                            screen = AppScreen.HOME
+                        )
+                    }
+                    showToast("Created ${newComp.name} on Firestore")
+                }
+                is CloudSyncResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            cloudStatus = "",
+                            cloudError = "Create Company FAILED (not saved locally)\nPath: ${FirebaseRestClient.companyDocFullPath(newId)}\nError: ${createRes.message}"
+                        )
+                    }
+                }
+                else -> _uiState.update { it.copy(isSyncBusy = false, cloudError = "Firebase not configured.") }
+            }
+        }
+    }
+
+    // --- Manual Sync Wrappers ---
+    fun syncActiveCompanyToFirestore() {
+        val s = _uiState.value
+        if (!s.hasActiveCompany) return
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "full_snapshot",
+            actionLabel = "Manual Push Sync"
+        ) {
+            showToast("Synced ${s.activeCompany.name} to Firestore")
+        }
+    }
+
+    fun pullActiveCompanyFromFirestore() {
+        refreshActiveCompanyFromServer(silentOnSuccess = false)
+    }
+
+    private fun resolveLiveRole(company: Company, uid: String, phone: String, isOwner: Boolean): String? {
+        if (isOwner) return "Admin"
+        val phoneNorm = normalizeMobileDigits(phone)
+        val isCreator = company.creatorUid.isNotBlank() && company.creatorUid == uid
+        val isAdminMatch = company.admins.any { ad ->
+            (ad.uid.isNotBlank() && ad.uid == uid) ||
+                (phoneNorm.length == 10 && normalizeMobileDigits(ad.phone) == phoneNorm)
+        }
+        val isModMatch = company.moderators.any { md ->
+            (md.uid.isNotBlank() && md.uid == uid) ||
+                (phoneNorm.length == 10 && normalizeMobileDigits(md.phone) == phoneNorm)
+        }
+        val isStaffMatch = company.staff.any { st ->
+            (st.uid.isNotBlank() && st.uid == uid) ||
+                (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
+        }
+        return when {
+            isCreator || isAdminMatch -> "Admin"
+            isModMatch -> "Moderator"
+            isStaffMatch -> "Staff"
+            else -> null
+        }
+    }
+
+    private fun handleAccessRevoked(companyId: String, serverCompany: Company?, liveRole: String?, message: String) {
+        val s = _uiState.value
+        val uid = s.persisted.authUid
+        val phoneNorm = normalizeMobileDigits(s.persisted.userProfile.phone)
+        if (liveRole == "Staff" && serverCompany != null) {
+            val staffRow = serverCompany.staff.find { st ->
+                (st.uid.isNotBlank() && st.uid == uid) ||
+                    (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
+            }
+            val downgraded = serverCompany.copy(roleForUser = "Staff")
+            updateMemoryState { p ->
+                p.copy(
+                    companies = p.companies.map { if (it.id == companyId) downgraded else it },
+                    accessRole = AccessRole.STAFF,
+                    selfStaffId = staffRow?.id.orEmpty()
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    isSyncBusy = false,
+                    cloudStatus = "",
+                    cloudError = message,
+                    screen = AppScreen.SELF,
+                    attModal = null,
+                    editingStaff = null,
+                    showAddStaff = false,
+                    showAddAdmin = false,
+                    showAddAdvance = false
+                )
+            }
+        } else {
+            val remaining = s.persisted.companies.filterNot { it.id == companyId }
+            updateMemoryState { p ->
+                p.copy(
+                    companies = remaining,
+                    activeCompanyId = "",
+                    selfStaffId = "",
+                    onboardingStep = if (remaining.isEmpty()) OnboardingStep.CREATE_COMPANY else OnboardingStep.COMPANY
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    isSyncBusy = false,
+                    cloudStatus = "",
+                    cloudError = message,
+                    screen = AppScreen.HOME,
+                    attModal = null,
+                    editingStaff = null,
+                    showAddStaff = false,
+                    showAddAdmin = false,
+                    showAddAdvance = false
+                )
+            }
+        }
+        showToast("Access revoked")
+    }
+
+    // --- Strict Server-First Write Engine (Live Role Re-Check + Zero Optimistic State) ---
+    private fun commitCompanyWriteToFirestore(
+        nextCompany: Company,
+        fieldPathHint: String,
+        actionLabel: String,
+        requireManage: Boolean = true,
+        mutateOnServer: ((Company) -> Company)? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        val s = _uiState.value
+        val compId = nextCompany.id
+        val docPath = FirebaseRestClient.companyDocRelativePath(compId)
+        val fullPath = FirebaseRestClient.companyDocFullPath(compId)
+
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        if (!FirebaseRestClient.isConfigured()) {
+            _uiState.update {
+                it.copy(
+                    cloudStatus = "",
+                    cloudError = "NOT saved (zero local fallback)\nAction: $actionLabel\nPath: $fullPath\nField: $fieldPathHint\nError: Firebase API key missing."
+                )
+            }
+            return
+        }
+        val token = s.persisted.authIdToken
+        val uid = s.persisted.authUid
+        if (token.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    cloudStatus = "",
+                    cloudError = "NOT saved (zero local fallback)\nAction: $actionLabel\nPath: $fullPath\nField: $fieldPathHint\nError: Missing Firebase Auth token. Sign in again."
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                isSyncBusy = true,
+                cloudError = "",
+                cloudStatus = "Verifying live role & writing → $docPath ($fieldPathHint)..."
+            )
+        }
+        viewModelScope.launch {
+            // Step 1: Always fetch latest server doc to verify the user STILL has permission
+            val pullRes = FirebaseRestClient.pullCompanySnapshot(compId, token)
+            if (pullRes !is CloudSyncResult.DataLoaded) {
+                val errMsg = (pullRes as? CloudSyncResult.Error)?.message ?: "Could not verify live company data."
+                _uiState.update {
+                    it.copy(
+                        isSyncBusy = false,
+                        cloudStatus = "",
+                        cloudError = "Write blocked (server verification failed)\nAction: $actionLabel\nPath: $fullPath\nError: $errMsg"
+                    )
+                }
+                showToast("Server check failed")
+                return@launch
+            }
+            val serverCompany = StateJsonCodec.decodeCompaniesJson(pullRes.payloadJson)?.firstOrNull()
+            if (serverCompany == null) {
+                _uiState.update {
+                    it.copy(
+                        isSyncBusy = false,
+                        cloudStatus = "",
+                        cloudError = "Write blocked: Unreadable live document at $fullPath"
+                    )
+                }
+                return@launch
+            }
+
+            // Step 2: Re-verify live permission on the server document
+            val liveRole = resolveLiveRole(
+                company = serverCompany,
+                uid = uid,
+                phone = s.persisted.userProfile.phone,
+                isOwner = s.isOwnerAdmin
+            )
+            if (liveRole == null) {
+                handleAccessRevoked(
+                    companyId = compId,
+                    serverCompany = null,
+                    liveRole = null,
+                    message = "Access removed: You are no longer a member of ${serverCompany.name}. Your change was NOT saved."
+                )
+                return@launch
+            }
+            if (requireManage && liveRole != "Admin" && liveRole != "Moderator") {
+                handleAccessRevoked(
+                    companyId = compId,
+                    serverCompany = serverCompany,
+                    liveRole = liveRole,
+                    message = "Access revoked: You are no longer an Admin or Moderator of ${serverCompany.name}. Your change was NOT saved."
+                )
+                return@launch
+            }
+
+            // Step 3: Apply mutation safely onto the fresh server doc
+            val finalToWrite = (mutateOnServer?.invoke(serverCompany) ?: nextCompany)
+                .copy(id = compId, roleForUser = liveRole)
+
+            val payload = StateJsonCodec.encodeCompaniesJsonPretty(listOf(finalToWrite))
+            val res = FirebaseRestClient.pushCompanySnapshot(
+                companyId = compId,
+                idToken = token,
+                payloadJson = payload,
+                creatorUid = finalToWrite.creatorUid.ifBlank { serverCompany.creatorUid },
+                name = finalToWrite.name
+            )
+            when (res) {
+                is CloudSyncResult.Success -> {
+                    updateMemoryState { p ->
+                        p.copy(companies = p.companies.map { if (it.id == compId) finalToWrite else it })
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            cloudError = "",
+                            cloudStatus = "Firestore write OK • $actionLabel\nPath: $fullPath\nField: $fieldPathHint"
+                        )
+                    }
+                    onSuccess()
+                }
+                is CloudSyncResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            cloudStatus = "",
+                            cloudError = "Firestore write FAILED (no local change applied)\nAction: $actionLabel\nPath: $fullPath\nField: $fieldPathHint\nError: ${res.message}"
+                        )
+                    }
+                    showToast("Write failed!")
+                }
+                else -> {
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            cloudStatus = "",
+                            cloudError = "Firestore write FAILED: Firebase not configured."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Attendance ---
+    private fun canEditDate(targetDate: String): Boolean {
+        val today = getTodayIso()
+        // Strictly disallow future dates for all roles
+        if (targetDate > today) return false
+        val s = _uiState.value
+        if (s.isDevRole) return true
+        val diff = diffDaysIso(today, targetDate)
+        val tpl = s.activeTemplate
+        val maxDays = tpl?.maxBackdatedDays ?: 7
+        if (diff > 0 && tpl != null && !tpl.allowPreviousDays) return false
+        return diff <= maxDays
+    }
+
+    fun markAttendanceStatus(staff: StaffMember, status: String, targetDate: String = _uiState.value.selectedDate) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        if (targetDate > getTodayIso()) {
+            showToast("Future date attendance is not allowed")
+            return
+        }
+        if (!canEditDate(targetDate)) {
+            showToast("Backdated edits limited to ${s.activeTemplate?.maxBackdatedDays ?: 7} days")
+            return
+        }
+        val existing = s.activeCompany.attendance[targetDate]?.get(staff.id)
+        val now = getNowTime()
+        val actor = s.actorTag
+        val trackInOut = staff.trackInOut && (s.activeTemplate?.trackInOut ?: true)
+        val statusLabel = when (status) {
+            "P" -> "Present"
+            "A" -> "Absent"
+            "D" -> "Double shift (note required)"
+            "H" -> "Half"
+            else -> status
+        }
+        val docPath = FirebaseRestClient.companyDocRelativePath(s.activeCompany.id)
+        val fieldHint = "attendance.$targetDate.${staff.id}"
+        val mutate: (Company) -> Company = { c ->
+            val currDay = c.attendance[targetDate].orEmpty().toMutableMap()
+            val currRec = currDay[staff.id] ?: AttendanceRecord()
+            currDay[staff.id] = currRec.copy(
+                status = status,
+                entryTime = if (trackInOut) currRec.entryTime.ifBlank { if (status != "A") now else "" } else "",
+                by = actor,
+                time = now
+            )
+            val newLog = AuditLogEntry(
+                id = "log_${System.currentTimeMillis()}_${(100..999).random()}",
+                action = if (s.isDevRole) "DEV OVERRIDE: Marked $status" else "Marked $status",
+                target = staff.name,
+                actor = actor,
+                date = formatDateDisplay(targetDate),
+                time = now,
+                note = "$statusLabel • Firestore: $docPath ($fieldHint)"
+            )
+            c.copy(attendance = c.attendance + (targetDate to currDay), logs = listOf(newLog) + c.logs)
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = fieldHint,
+            actionLabel = "${staff.name} → $status",
+            mutateOnServer = mutate
+        ) {
+            if (status == "D") {
+                _uiState.update {
+                    it.copy(
+                        attModal = AttDetailModalState(
+                            staff = staff,
+                            targetDate = targetDate,
+                            status = "D",
+                            ot = (existing?.ot ?: 0.0).let { v -> if (v % 1.0 == 0.0) v.toInt().toString() else v.toString() },
+                            fine = (existing?.fine ?: 0.0).let { v -> if (v % 1.0 == 0.0) v.toInt().toString() else v.toString() },
+                            note = existing?.note.orEmpty()
+                        )
+                    )
+                }
+            } else {
+                showToast("${staff.name}: $statusLabel")
+            }
+        }
+    }
+
+    fun openAttDetail(staff: StaffMember, targetDate: String = _uiState.value.selectedDate) {
+        val rec = _uiState.value.activeCompany.attendance[targetDate]?.get(staff.id) ?: AttendanceRecord(status = "P")
+        _uiState.update {
+            it.copy(
+                attModal = AttDetailModalState(
+                    staff = staff,
+                    targetDate = targetDate,
+                    status = rec.status.ifBlank { "P" },
+                    ot = if (rec.ot % 1.0 == 0.0) rec.ot.toInt().toString() else rec.ot.toString(),
+                    fine = if (rec.fine % 1.0 == 0.0) rec.fine.toInt().toString() else rec.fine.toString(),
+                    note = rec.note
+                )
+            )
+        }
+    }
+
+    fun updateAttModal(transform: (AttDetailModalState) -> AttDetailModalState) {
+        _uiState.update { cur ->
+            val m = cur.attModal ?: return@update cur
+            cur.copy(attModal = transform(m))
+        }
+    }
+
+    fun dismissAttModal() = _uiState.update { it.copy(attModal = null) }
+
+    fun saveAttDetail() {
+        val s = _uiState.value
+        val modal = s.attModal ?: return
+        if (!s.canManage || !s.hasActiveCompany) return
+        if (modal.targetDate > getTodayIso()) {
+            showToast("Future date attendance is not allowed")
+            return
+        }
+        if (!canEditDate(modal.targetDate)) {
+            showToast("Backdated edits limited to ${s.activeTemplate?.maxBackdatedDays ?: 7} days")
+            return
+        }
+        val copy = copyForLanguage(s.persisted.lang)
+        if (modal.status == "D" && modal.note.trim().isEmpty()) {
+            showToast(copy.doubleNoteReq)
+            return
+        }
+        val otVal = modal.ot.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+        val fineVal = modal.fine.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+        val now = getNowTime()
+        val actor = s.actorTag
+        val trackInOut = modal.staff.trackInOut && (s.activeTemplate?.trackInOut ?: true)
+        val docPath = FirebaseRestClient.companyDocRelativePath(s.activeCompany.id)
+        val fieldHint = "attendance.${modal.targetDate}.${modal.staff.id}"
+        val mutate: (Company) -> Company = { c ->
+            val currDay = c.attendance[modal.targetDate].orEmpty().toMutableMap()
+            val prev = currDay[modal.staff.id] ?: AttendanceRecord()
+            currDay[modal.staff.id] = prev.copy(
+                status = modal.status,
+                ot = otVal,
+                fine = fineVal,
+                note = modal.note.trim(),
+                entryTime = if (trackInOut) prev.entryTime.ifBlank { if (modal.status != "A") now else "" } else "",
+                by = actor,
+                time = now
+            )
+            val details = buildString {
+                if (modal.note.isNotBlank()) append(modal.note.trim())
+                if (otVal > 0) append(" • OT ${otVal}h")
+                if (fineVal > 0) append(" • Fine ${formatInr(fineVal)}")
+                append(" • Firestore: $docPath ($fieldHint)")
+            }.trim()
+            val log = AuditLogEntry(
+                id = "log_${System.currentTimeMillis()}_${(100..999).random()}",
+                action = if (s.isDevRole) "DEV OVERRIDE: ${modal.status}" else "Updated ${modal.status}",
+                target = modal.staff.name,
+                actor = actor,
+                date = formatDateDisplay(modal.targetDate),
+                time = now,
+                note = details
+            )
+            c.copy(attendance = c.attendance + (modal.targetDate to currDay), logs = listOf(log) + c.logs)
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = fieldHint,
+            actionLabel = "${modal.staff.name} (${modal.status} detail)",
+            mutateOnServer = mutate
+        ) {
+            _uiState.update { it.copy(attModal = null) }
+            showToast("Saved for ${modal.staff.name}")
+        }
+    }
+
+    // --- Templates ---
+    fun applyTemplateToDate(mode: String) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        val date = s.selectedDate
+        if (date > getTodayIso()) {
+            showToast("Future date attendance is not allowed")
+            return
+        }
+        val now = getNowTime()
+        val tplName = s.activeTemplate?.name ?: "Default"
+        val actor = s.actorTag
+        val docPath = FirebaseRestClient.companyDocRelativePath(s.activeCompany.id)
+        val fieldHint = "attendance.$date.*"
+        val mutate: (Company) -> Company = { c ->
+            val currDay = c.attendance[date].orEmpty().toMutableMap()
+            c.staff.forEach { st ->
+                if (currDay[st.id]?.status.isNullOrBlank()) {
+                    currDay[st.id] = AttendanceRecord(
+                        status = mode,
+                        note = "Template ($tplName): ${if (mode == "P") "Auto Present" else "Auto Absent"}",
+                        entryTime = if (mode == "P" && st.trackInOut) now else "",
+                        by = "Template ($actor)",
+                        time = now
+                    )
+                }
+            }
+            val log = AuditLogEntry(
+                id = "tpl_${System.currentTimeMillis()}",
+                action = "Template $mode",
+                target = "${c.staff.size} Staff",
+                actor = actor,
+                date = formatDateDisplay(date),
+                time = now,
+                note = "$tplName applied • Firestore: $docPath ($fieldHint)"
+            )
+            c.copy(attendance = c.attendance + (date to currDay), logs = listOf(log) + c.logs)
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = fieldHint,
+            actionLabel = "Template $mode ($date)",
+            mutateOnServer = mutate
+        ) {
+            showToast("Applied ${if (mode == "P") "Auto Present" else "Auto Absent"}")
+        }
+    }
+
+    fun selectActiveTemplate(templateId: String) {
+        val s = _uiState.value
+        if (!s.hasActiveCompany) return
+        val tpl = s.activeCompany.templates.find { it.id == templateId } ?: return
+        commitCompanyWriteToFirestore(
+            s.activeCompany.copy(activeTemplateId = templateId),
+            "activeTemplateId",
+            "Active Template → ${tpl.name}"
+        ) {
+            showToast("Active: ${tpl.name}")
+        }
+    }
+
+    fun saveTemplate(editingId: String?, draft: AttendanceTemplate) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany || draft.name.isBlank()) return
+        val nextCompany = s.activeCompany.let { c ->
+            val newId = editingId ?: "tpl_${System.currentTimeMillis()}"
+            val saved = draft.copy(id = newId, name = draft.name.trim())
+            val nextList = if (editingId != null) {
+                c.templates.map { if (it.id == editingId) saved else it }
+            } else c.templates + saved
+            c.copy(
+                templates = nextList,
+                activeTemplateId = editingId ?: newId,
+                logs = listOf(
+                    AuditLogEntry(
+                        id = "tpl_s_${System.currentTimeMillis()}",
+                        action = if (editingId != null) "Updated Template" else "Created Template",
+                        target = saved.name,
+                        actor = s.actorTag,
+                        date = formatDateDisplay(s.selectedDate),
+                        time = getNowTime(),
+                        note = "${saved.shiftStart}–${saved.shiftEnd}"
+                    )
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(nextCompany, "templates", "Template ${draft.name}") {
+            showToast("Template saved")
+        }
+    }
+
+    fun deleteTemplate(tpl: AttendanceTemplate) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany || s.activeCompany.templates.size <= 1) return
+        val nextCompany = s.activeCompany.let { c ->
+            val remaining = c.templates.filterNot { it.id == tpl.id }
+            c.copy(
+                templates = remaining,
+                activeTemplateId = if (c.activeTemplateId == tpl.id) remaining.first().id else c.activeTemplateId
+            )
+        }
+        commitCompanyWriteToFirestore(nextCompany, "templates", "Delete Template ${tpl.name}") {
+            showToast("Deleted template ${tpl.name}")
+        }
+    }
+
+    // --- Geo-Fence ---
+    fun updateGeoFence(lat: Double?, lng: Double?, radius: Int?) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        val nextGeo = s.activeCompany.geoFence.let { g ->
+            g.copy(
+                lat = lat ?: g.lat,
+                lng = lng ?: g.lng,
+                radiusMeters = (radius ?: g.radiusMeters).coerceAtLeast(25)
+            )
+        }
+        commitCompanyWriteToFirestore(s.activeCompany.copy(geoFence = nextGeo), "geoFence", "Update Geo-Fence")
+    }
+
+    fun simulateGeoEnter() {
+        val s = _uiState.value
+        if (!s.hasActiveCompany) return
+        val now = getNowTime()
+        val date = s.selectedDate
+        val targets = s.visibleStaffList.filter { it.geoEnabled }
+        if (targets.isEmpty()) {
+            showToast("No geo-enabled staff assigned")
+            return
+        }
+        val docPath = FirebaseRestClient.companyDocRelativePath(s.activeCompany.id)
+        val fieldHint = "attendance.$date.[${targets.joinToString(",") { it.id }}]"
+        val nextCompany = s.activeCompany.let { c ->
+            val currDay = c.attendance[date].orEmpty().toMutableMap()
+            targets.forEach { st ->
+                val prev = currDay[st.id] ?: AttendanceRecord()
+                currDay[st.id] = prev.copy(
+                    status = if (prev.status == "D") "D" else "P",
+                    entryTime = prev.entryTime.ifBlank { now },
+                    note = prev.note.ifBlank { "Auto geo-fence entry" },
+                    by = "GeoFence",
+                    time = now
+                )
+            }
+            val newLogs = targets.map { st ->
+                AuditLogEntry("geo_${System.currentTimeMillis()}_${st.id}", "GEO_ENTRY", st.name, "GeoFence", formatDateDisplay(date), now, "Inside ${c.geoFence.radiusMeters}m → Auto P (Entry: $now) • Firestore: $docPath")
+            }
+            c.copy(geoFence = c.geoFence.copy(insideSite = true), attendance = c.attendance + (date to currDay), logs = newLogs + c.logs)
+        }
+        commitCompanyWriteToFirestore(nextCompany, fieldHint, "GEO_ENTRY (${targets.size} staff)") {
+            showToast("GEO_ENTRY: ${targets.size} staff saved")
+        }
+    }
+
+    fun simulateGeoExit() {
+        val s = _uiState.value
+        if (!s.hasActiveCompany) return
+        val now = getNowTime()
+        val date = s.selectedDate
+        val targets = s.visibleStaffList.filter { it.geoEnabled }
+        if (targets.isEmpty()) {
+            showToast("No geo-enabled staff assigned")
+            return
+        }
+        val docPath = FirebaseRestClient.companyDocRelativePath(s.activeCompany.id)
+        val fieldHint = "attendance.$date.[${targets.joinToString(",") { it.id }}]"
+        val nextCompany = s.activeCompany.let { c ->
+            val currDay = c.attendance[date].orEmpty().toMutableMap()
+            targets.forEach { st ->
+                val prev = currDay[st.id] ?: AttendanceRecord(status = "P", entryTime = now)
+                currDay[st.id] = prev.copy(
+                    status = prev.status.ifBlank { "P" },
+                    entryTime = prev.entryTime.ifBlank { now },
+                    exitTime = now,
+                    by = "GeoFence",
+                    time = now
+                )
+            }
+            val newLogs = targets.map { st ->
+                AuditLogEntry("geox_${System.currentTimeMillis()}_${st.id}", "GEO_EXIT", st.name, "GeoFence", formatDateDisplay(date), now, "Exited ${c.geoFence.radiusMeters}m (Exit: $now) • Firestore: $docPath")
+            }
+            c.copy(geoFence = c.geoFence.copy(insideSite = false), attendance = c.attendance + (date to currDay), logs = newLogs + c.logs)
+        }
+        commitCompanyWriteToFirestore(nextCompany, fieldHint, "GEO_EXIT (${targets.size} staff)") {
+            showToast("GEO_EXIT: Exit time $now saved")
+        }
+    }
+
+    fun toggleStaffGeo(staffId: String) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        val st = s.activeCompany.staff.find { it.id == staffId } ?: return
+        val nextVal = !st.geoEnabled
+        val nextCompany = s.activeCompany.let { c ->
+            c.copy(
+                staff = c.staff.map { if (it.id == staffId) it.copy(geoEnabled = nextVal) else it },
+                logs = listOf(
+                    AuditLogEntry("geo_t_${System.currentTimeMillis()}", "Toggled Geo-Hazri", st.name, s.actorTag, formatDateDisplay(s.selectedDate), getNowTime(), "Geo enabled: ${if (nextVal) "ON" else "OFF"}")
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(nextCompany, "staff.$staffId.geoEnabled", "Geo toggle ${st.name}")
+    }
+
+    // --- Staff / Advances / Admins / Approvals / Broadcasts ---
+    fun showAddStaffDialog(show: Boolean) = _uiState.update { it.copy(showAddStaff = show) }
+    fun showAddAdminDialog(show: Boolean) = _uiState.update { it.copy(showAddAdmin = show) }
+    fun showAddAdvanceDialog(show: Boolean) = _uiState.update { it.copy(showAddAdvance = show) }
+
+    fun addStaff(member: StaffMember) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany || member.name.isBlank()) return
+        val normalized = member.copy(phone = normalizeMobileDigits(member.phone))
+        val tpl = s.activeCompany.templates.find { it.id == normalized.templateId }
+        val hrs = calculateDutyHours(normalized.shiftStart, normalized.shiftEnd)
+        val now = getNowTime()
+        val actor = s.actorTag
+        val date = s.selectedDate
+        val mutate: (Company) -> Company = { c ->
+            val currDay = c.attendance[date].orEmpty().toMutableMap()
+            if (tpl?.autoPresent == true) {
+                currDay[normalized.id] = AttendanceRecord(
+                    status = "P",
+                    note = "Auto Present via template \"${tpl.name}\"",
+                    entryTime = if (normalized.trackInOut) now else "",
+                    by = "Template ($actor)",
+                    time = now
+                )
+            }
+            c.copy(
+                staff = listOf(normalized) + c.staff,
+                attendance = c.attendance + (date to currDay),
+                logs = listOf(
+                    AuditLogEntry("st_add_${System.currentTimeMillis()}", "Added Staff", normalized.name, actor, formatDateDisplay(date), now, "${normalized.salaryType} ${formatInr(normalized.salary)} • ${normalized.shiftStart}–${normalized.shiftEnd} (${hrs}h)")
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "staff.${normalized.id}",
+            actionLabel = "Add Staff ${normalized.name}",
+            mutateOnServer = mutate
+        ) {
+            _uiState.update { it.copy(showAddStaff = false) }
+            showToast("${normalized.name} added to Firestore")
+        }
+    }
+
+    fun startEditStaff(staff: StaffMember) {
+        if (!_uiState.value.canManage) return
+        _uiState.update { it.copy(editingStaff = staff) }
+    }
+
+    fun dismissEditStaff() = _uiState.update { it.copy(editingStaff = null) }
+
+    fun updateStaff(updated: StaffMember) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany || updated.name.isBlank()) return
+        val cleanPhone = normalizeMobileDigits(updated.phone)
+        if (cleanPhone.length != 10) {
+            showToast("Enter a valid 10-digit mobile number")
+            return
+        }
+        val normalized = updated.copy(
+            name = updated.name.trim(),
+            phone = cleanPhone,
+            role = updated.role.trim().ifBlank { "Operator" },
+            shiftStart = updated.shiftStart.trim().ifBlank { "09:00" },
+            shiftEnd = updated.shiftEnd.trim().ifBlank { "18:00" }
+        )
+        val hrs = calculateDutyHours(normalized.shiftStart, normalized.shiftEnd)
+        val mutateEdit: (Company) -> Company = { c ->
+            c.copy(
+                staff = c.staff.map { if (it.id == normalized.id) normalized else it },
+                logs = listOf(
+                    AuditLogEntry(
+                        "st_edit_${System.currentTimeMillis()}",
+                        "Updated Staff",
+                        normalized.name,
+                        s.actorTag,
+                        formatDateDisplay(s.selectedDate),
+                        getNowTime(),
+                        "${normalized.role} • ${normalized.salaryType} ${formatInr(normalized.salary)} • ${normalized.shiftStart}–${normalized.shiftEnd} (${hrs}h)"
+                    )
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "staff.${normalized.id}",
+            actionLabel = "Edit Staff ${normalized.name}",
+            mutateOnServer = mutateEdit
+        ) {
+            _uiState.update { it.copy(editingStaff = null) }
+            showToast("${normalized.name} updated")
+        }
+    }
+
+    fun deleteStaff(staff: StaffMember) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        val mutateDelete: (Company) -> Company = { c ->
+            val cleanedAttendance = c.attendance.mapValues { (_, dayMap) ->
+                dayMap - staff.id
+            }
+            c.copy(
+                staff = c.staff.filterNot { it.id == staff.id },
+                attendance = cleanedAttendance,
+                logs = listOf(
+                    AuditLogEntry(
+                        "st_del_${System.currentTimeMillis()}",
+                        "Deleted Staff",
+                        staff.name,
+                        s.actorTag,
+                        formatDateDisplay(s.selectedDate),
+                        getNowTime(),
+                        "Role: ${staff.role}"
+                    )
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "staff.${staff.id}",
+            actionLabel = "Delete Staff ${staff.name}",
+            mutateOnServer = mutateDelete
+        ) {
+            _uiState.update { cur ->
+                cur.copy(
+                    editingStaff = if (cur.editingStaff?.id == staff.id) null else cur.editingStaff,
+                    selectedStaffId = if (cur.selectedStaffId == staff.id) null else cur.selectedStaffId,
+                    screen = if (cur.screen == AppScreen.PROFILE && cur.selectedStaffId == staff.id) AppScreen.STAFF else cur.screen
+                )
+            }
+            showToast("${staff.name} deleted")
+        }
+    }
+
+    fun addAdvance(amount: Double, note: String) {
+        val s = _uiState.value
+        val staffId = s.selectedStaffId ?: return
+        if (!s.canManage || !s.hasActiveCompany || amount <= 0) return
+        val st = s.activeCompany.staff.find { it.id == staffId } ?: return
+        val adv = AdvanceEntry("adv_${System.currentTimeMillis()}", s.selectedDate, amount, note.trim().ifBlank { "Advance" }, s.actorTag)
+        val nextCompany = s.activeCompany.let { c ->
+            c.copy(
+                staff = c.staff.map { if (it.id == staffId) it.copy(advances = listOf(adv) + it.advances) else it },
+                logs = listOf(
+                    AuditLogEntry("adv_l_${System.currentTimeMillis()}", "Added Advance", st.name, s.actorTag, formatDateDisplay(s.selectedDate), getNowTime(), "${formatInr(amount)} • ${adv.note}")
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(nextCompany, "staff.$staffId.advances", "Advance ${st.name}") {
+            _uiState.update { it.copy(showAddAdvance = false) }
+            showToast("${formatInr(amount)} advance saved")
+        }
+    }
+
+    fun setActiveActor(actorName: String) {
+        updateMemoryState { it.copy(activeActor = actorName) }
+        showToast("Actor: $actorName")
+    }
+
+    fun isCreatorAdmin(ad: AdminUser): Boolean {
+        val comp = _uiState.value.activeCompany
+        if (comp.creatorUid.isNotBlank() && ad.uid.isNotBlank() && ad.uid == comp.creatorUid) return true
+        return comp.admins.firstOrNull()?.id == ad.id && ad.role.equals("Admin", ignoreCase = true)
+    }
+
+    fun addAdmin(name: String, phone: String, role: String) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany || name.isBlank()) return
+        val cleanDigits = normalizeMobileDigits(phone)
+        if (cleanDigits.length != 10) {
+            showToast("Enter a valid 10-digit mobile number")
+            return
+        }
+        val safePhone = if (isOwnerMobile(cleanDigits)) "Protected" else cleanDigits
+        val ad = AdminUser("ad_${System.currentTimeMillis()}", "", name.trim(), safePhone, role)
+        val mutateAddAdmin: (Company) -> Company = { c ->
+            val isMod = role.equals("Moderator", ignoreCase = true)
+            c.copy(
+                admins = if (isMod) c.admins else c.admins + ad,
+                moderators = if (isMod) c.moderators + ad else c.moderators,
+                logs = listOf(
+                    AuditLogEntry("ad_l_${System.currentTimeMillis()}", "Added ${ad.role}", ad.name, s.actorTag, formatDateDisplay(s.selectedDate), getNowTime(), "")
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = if (role.equals("Moderator", true)) "moderators" else "admins",
+            actionLabel = "Add ${ad.role} ${ad.name}",
+            mutateOnServer = mutateAddAdmin
+        ) {
+            _uiState.update { it.copy(showAddAdmin = false) }
+            showToast("${ad.name} added as ${ad.role}")
+        }
+    }
+
+    fun removeAdmin(ad: AdminUser) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        if (isCreatorAdmin(ad)) {
+            showToast("Company creator cannot be removed")
+            return
+        }
+        if (ad.role.equals("Admin", ignoreCase = true) && s.activeCompany.admins.size <= 1) {
+            showToast("At least one Admin must remain")
+            return
+        }
+        val mutateRemoveAdmin: (Company) -> Company = { c ->
+            c.copy(
+                admins = c.admins.filterNot { it.id == ad.id },
+                moderators = c.moderators.filterNot { it.id == ad.id },
+                logs = listOf(
+                    AuditLogEntry("ad_r_${System.currentTimeMillis()}", "Removed Member", ad.name, s.actorTag, formatDateDisplay(s.selectedDate), getNowTime(), "Was ${ad.role}")
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "admins",
+            actionLabel = "Remove ${ad.name}",
+            mutateOnServer = mutateRemoveAdmin
+        )
+    }
+
+    fun decideApproval(approvalId: String, status: String) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        val ap = s.activeCompany.approvals.find { it.id == approvalId } ?: return
+        val nextCompany = s.activeCompany.let { c ->
+            c.copy(
+                approvals = c.approvals.map { if (it.id == approvalId) it.copy(status = status) else it },
+                logs = listOf(
+                    AuditLogEntry("ap_l_${System.currentTimeMillis()}", "$status Request", ap.staffName, s.actorTag, formatDateDisplay(s.selectedDate), getNowTime(), "${ap.type}: ${ap.amount}")
+                ) + c.logs
+            )
+        }
+        commitCompanyWriteToFirestore(nextCompany, "approvals", "$status ${ap.staffName}") {
+            showToast("${ap.staffName}: $status")
+        }
+    }
+
+    fun sendBroadcast(message: String) {
+        if (message.isBlank() || !_uiState.value.canManage) return
+        val b = BroadcastMessage("b_${System.currentTimeMillis()}", message.trim(), _uiState.value.actorTag, getNowTime())
+        updateMemoryState { it.copy(broadcasts = listOf(b) + it.broadcasts) }
+        showToast("Broadcast sent")
+    }
+
+    // --- Discord Webhook Test ---
+    fun setDiscordWebhookUrl(url: String) = updateMemoryState { it.copy(discordWebhookUrl = url.trim()) }
+
+    fun sendDiscordWebhookTest(customMessage: String = "") {
+        val s = _uiState.value
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        val webhook = s.persisted.discordWebhookUrl
+        if (webhook.isBlank()) {
+            showToast("Enter your Discord Webhook URL first")
+            return
+        }
+        val msg = customMessage.ifBlank {
+            "Factory Hazri test alert from **${s.activeCompany.name.ifBlank { "Plant" }}** (${formatDateDisplay(s.selectedDate)} • ${getNowTime()})"
+        }
+        _uiState.update { it.copy(isWebhookBusy = true) }
+        viewModelScope.launch {
+            val res = FirebaseRestClient.sendDiscordWebhookTest(webhook, msg)
+            _uiState.update { it.copy(isWebhookBusy = false) }
+            when (res) {
+                is CloudSyncResult.Success -> showToast(res.message)
+                is CloudSyncResult.Error -> _uiState.update { it.copy(cloudError = res.message) }
+                else -> showToast("Webhook test failed")
+            }
+        }
+    }
+
+    // --- Developer Console (PIN: 2012) ---
+    fun lockDevConsole() = updateMemoryState { it.copy(devUnlocked = false) }
+
+    fun unlockDevWithPin(pin: String): Boolean {
+        if (!_uiState.value.isOwnerAdmin) {
+            showToast("Access denied")
+            return false
+        }
+        return if (pin.trim() == DEV_PIN) {
+            updateMemoryState { it.copy(devUnlocked = true) }
+            showToast("Developer Console unlocked")
+            true
+        } else {
+            showToast("Wrong PIN")
+            false
+        }
+    }
+
+    fun setDevOverrideReason(reason: String) = _uiState.update { it.copy(devOverrideReason = reason) }
+    fun setJsonBackupText(text: String) = _uiState.update { it.copy(jsonBackupText = text) }
+
+    fun exportCompaniesJson() {
+        val pretty = StateJsonCodec.encodeCompaniesJsonPretty(_uiState.value.persisted.companies)
+        _uiState.update { it.copy(jsonBackupText = pretty) }
+        showToast("JSON snapshot generated")
+    }
+
+    fun restoreCompaniesJson() {
+        val parsed = StateJsonCodec.decodeCompaniesJson(_uiState.value.jsonBackupText)
+        val first = parsed?.firstOrNull()
+        if (first != null) {
+            commitCompanyWriteToFirestore(first, "restore_json", "Restore ${first.name}") {
+                showToast("Restored ${first.name} to Firestore")
+            }
+        } else {
+            showToast("Invalid JSON")
+        }
+    }
+
+    // --- Android System Integrations ---
+    fun openSupportLink(context: Context) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(DISCORD_URL)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            copyDiscordLink(context)
+        }
+    }
+
+    fun copyDiscordLink(context: Context) {
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Discord", DISCORD_URL))
+        } catch (_: Exception) {
+        }
+        val copy = copyForLanguage(_uiState.value.persisted.lang)
+        _uiState.update { it.copy(copiedDiscord = true) }
+        showToast(copy.discordCopied)
+        viewModelScope.launch {
+            delay(1800)
+            _uiState.update { it.copy(copiedDiscord = false) }
+        }
+    }
+
+    fun openReportPreview(reportType: String) {
+        val company = _uiState.value.activeCompany
+        if (company.id.isBlank()) return
+        val (title, content) = when (reportType) {
+            "csv" -> "Monthly Attendance (CSV)" to buildAttendanceCsv(company)
+            "salary" -> "Salary Slip Summary (TXT)" to buildSalarySlipSummary(company)
+            else -> "Geo-Fence Log (CSV)" to buildGeoFenceLogReport(company)
+        }
+        _uiState.update {
+            it.copy(
+                reportPreviewType = reportType,
+                reportPreviewTitle = title,
+                reportPreviewContent = content
+            )
+        }
+    }
+
+    fun dismissReportPreview() {
+        _uiState.update {
+            it.copy(reportPreviewType = null, reportPreviewTitle = "", reportPreviewContent = "")
+        }
+    }
+
+    fun updateCompanyDetails(
+        companyId: String,
+        name: String,
+        location: String,
+        shifts: String,
+        onDone: () -> Unit = {}
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            showToast("Enter a valid company name")
+            return
+        }
+        val target = _uiState.value.persisted.companies.find { it.id == companyId } ?: return
+        if (!_uiState.value.canEditCompany(target)) {
+            showToast("Only Admins can edit company details")
+            return
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = target,
+            fieldPathHint = "company_info",
+            actionLabel = "Edit Company $cleanName",
+            mutateOnServer = { c ->
+                c.copy(
+                    name = cleanName,
+                    location = location.trim().ifBlank { "Main Plant" },
+                    shifts = shifts.trim().ifBlank { "Day / Night" },
+                    logs = listOf(
+                        AuditLogEntry(
+                            "comp_ed_${System.currentTimeMillis()}",
+                            "Updated Company",
+                            cleanName,
+                            _uiState.value.actorTag,
+                            formatDateDisplay(getTodayIso()),
+                            getNowTime(),
+                            "Location: ${location.trim().ifBlank { "Main Plant" }}"
+                        )
+                    ) + c.logs
+                )
+            }
+        ) {
+            showToast("Updated $cleanName")
+            onDone()
+        }
+    }
+
+    fun deleteActiveCompany() {
+        deleteCompanyById(_uiState.value.activeCompany.id)
+    }
+
+    fun deleteCompanyById(compId: String) {
+        val s = _uiState.value
+        val target = s.persisted.companies.find { it.id == compId } ?: return
+        if (!s.canDeleteCompany(target)) {
+            showToast("Only the company creator can delete this company")
+            return
+        }
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        val compName = target.name
+        val uid = s.persisted.authUid
+        val token = s.persisted.authIdToken
+        if (compId.isBlank() || token.isBlank()) return
+
+        _uiState.update { it.copy(isSyncBusy = true, cloudError = "", cloudStatus = "Deleting hazari_companies/$compId...") }
+        viewModelScope.launch {
+            // Re-verify live creator ownership before deleting
+            val pullRes = FirebaseRestClient.pullCompanySnapshot(compId, token)
+            if (pullRes is CloudSyncResult.DataLoaded) {
+                val serverCompany = StateJsonCodec.decodeCompaniesJson(pullRes.payloadJson)?.firstOrNull()
+                if (serverCompany != null && !s.isOwnerAdmin && serverCompany.creatorUid.isNotBlank() && serverCompany.creatorUid != uid) {
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            cloudStatus = "",
+                            cloudError = "Delete blocked: Only the company creator can delete $compName."
+                        )
+                    }
+                    return@launch
+                }
+            }
+            when (val res = FirebaseRestClient.deleteCompanyDoc(compId, token)) {
+                is CloudSyncResult.Success -> {
+                    val remaining = s.persisted.companies.filterNot { it.id == compId }
+                    if (s.persisted.userProfile.companyId == compId && uid.isNotBlank()) {
+                        FirebaseRestClient.saveUserProfileFull(
+                            uid = uid,
+                            idToken = token,
+                            email = s.persisted.userProfile.email,
+                            emailVerified = s.persisted.userProfile.emailVerified,
+                            phone = s.persisted.userProfile.phone,
+                            role = if (s.isOwnerAdmin) "admin" else "staff",
+                            companyId = remaining.firstOrNull()?.id.orEmpty(),
+                            name = s.persisted.userProfile.name
+                        )
+                    }
+                    val deletedActive = s.persisted.activeCompanyId == compId
+                    val nextStep = when {
+                        remaining.isEmpty() -> OnboardingStep.CREATE_COMPANY
+                        deletedActive -> OnboardingStep.COMPANY
+                        else -> s.persisted.onboardingStep
+                    }
+                    updateMemoryState {
+                        it.copy(
+                            companies = remaining,
+                            activeCompanyId = if (deletedActive) "" else it.activeCompanyId,
+                            selfStaffId = if (deletedActive) "" else it.selfStaffId,
+                            userProfile = it.userProfile.copy(
+                                companyId = if (it.userProfile.companyId == compId) remaining.firstOrNull()?.id.orEmpty() else it.userProfile.companyId
+                            ),
+                            onboardingStep = nextStep
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            cloudError = "",
+                            cloudStatus = "Deleted company $compName",
+                            screen = if (deletedActive) AppScreen.HOME else it.screen,
+                            selectedStaffId = if (deletedActive) null else it.selectedStaffId,
+                            editingStaff = null
+                        )
+                    }
+                    showToast("Deleted $compName from Firestore")
+                }
+                is CloudSyncResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isSyncBusy = false,
+                            cloudStatus = "",
+                            cloudError = "Delete Company FAILED (zero local change)\nPath: ${FirebaseRestClient.companyDocFullPath(compId)}\nError: ${res.message}"
+                        )
+                    }
+                }
+                else -> _uiState.update { it.copy(isSyncBusy = false, cloudError = "Firebase not configured.") }
+            }
+        }
+    }
+
+    fun shareReport(context: Context, reportType: String) {
+        val company = _uiState.value.activeCompany
+        if (company.id.isBlank()) return
+        val (fileName, mimeType, content) = when (reportType) {
+            "csv" -> Triple("attendance_${company.id}.csv", "text/csv", buildAttendanceCsv(company))
+            "salary" -> Triple("salary_slips_${company.id}.txt", "text/plain", buildSalarySlipSummary(company))
+            else -> Triple("geofence_logs_${company.id}.csv", "text/csv", buildGeoFenceLogReport(company))
+        }
+        viewModelScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                try {
+                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    val file = File(dir, fileName)
+                    file.writeText(content)
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (uri != null) {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "${company.name} — $fileName")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(intent, "Export Report"))
+                showToast("Exported $fileName")
+            } else {
+                showToast("Export failed")
+            }
+        }
+    }
+}

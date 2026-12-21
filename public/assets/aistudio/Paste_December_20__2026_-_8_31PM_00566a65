@@ -1,0 +1,2393 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Home,
+  Users,
+  Calendar,
+  FileText,
+  MapPin,
+  Briefcase,
+  Megaphone,
+  CheckSquare,
+  Settings,
+  Shield,
+  Menu,
+  X,
+  Plus,
+  Minus,
+  Phone,
+  ArrowLeft,
+  ChevronRight,
+  Sun,
+  Moon,
+  Monitor,
+  LogOut,
+  Search,
+  Clock,
+  IndianRupee,
+  AlertCircle,
+  Check,
+  Edit2,
+  Trash2,
+  Building2,
+  History,
+  ExternalLink,
+  Copy,
+  ArrowUpDown,
+  MessageSquare,
+  UserPlus,
+  Terminal,
+  Navigation,
+  Lock,
+  Unlock,
+  Download,
+  Upload,
+  Camera,
+  Languages,
+  Layers,
+  RefreshCw,
+  Eye,
+  EyeOff,
+  Database,
+  Mail,
+  KeyRound
+} from 'lucide-react';
+
+// --- Constants & Storage Keys ---
+const STORAGE_KEY = 'factory_hazri_pk_v9_stable';
+const DEV_PIN = '9999';
+const DISCORD_URL = 'https://discord.gg/gangotri-plant';
+
+const LANGUAGES = [
+  { id: 'en', label: 'English', native: 'English', rtl: false },
+  { id: 'hi_latn', label: 'Hinglish', native: 'Hinglish', rtl: false },
+  { id: 'hi', label: 'Hindi', native: 'हिन्दी', rtl: false },
+  { id: 'pa', label: 'Punjabi', native: 'ਪੰਜਾਬੀ', rtl: false },
+  { id: 'mr', label: 'Marathi', native: 'मराठी', rtl: false },
+  { id: 'gu', label: 'Gujarati', native: 'ગુજરાતી', rtl: false },
+  { id: 'ta', label: 'Tamil', native: 'தமிழ்', rtl: false },
+  { id: 'te', label: 'Telugu', native: 'తెలుగు', rtl: false },
+  { id: 'bn', label: 'Bengali', native: 'বাংলা', rtl: false },
+  { id: 'kn', label: 'Kannada', native: 'ಕನ್ನಡ', rtl: false },
+  { id: 'ur', label: 'Urdu', native: 'اردو', rtl: true },
+  { id: 'ar', label: 'Arabic', native: 'العربية', rtl: true }
+];
+
+const BASE_COPY = {
+  appName: 'Factory Hazri',
+  tagline: 'Selfie • Geo-Fence • Multi-Company',
+  builtBy: 'App build by PK',
+  createAccount: 'Create Account',
+  loginTab: 'Login',
+  fullName: 'Full Name',
+  mobileNo: 'Mobile Number',
+  emailOptional: 'Email (Optional)',
+  password: 'Password',
+  confirmPassword: 'Confirm Password',
+  createAndContinue: 'Create Account & Continue',
+  loginBtn: 'Login with Mobile & Password',
+  firebaseSyncToggle: 'Firebase Auth / Firestore Config',
+  firebaseConnected: 'Firebase Hook Active (with Local Fallback)',
+  localDemoMode: 'Local Demo Storage (Zero-Cost)',
+  matchedCompanies: 'Matched Companies',
+  matchedSub: 'Companies linked to this account:',
+  createCompany: 'Create New Company',
+  companyName: 'Company Name',
+  location: 'Location',
+  createOpen: 'Create & Open',
+  home: 'Dashboard',
+  attendance: 'Attendance',
+  dailyHazri: 'Daily Attendance',
+  staffList: 'Staff List',
+  myAttendance: 'My Attendance & Advance',
+  reports: 'Reports',
+  locations: 'Locations (Geo-Fence)',
+  manageWork: 'Manage Work',
+  broadcast: 'Broadcast',
+  myApprovals: 'Approvals',
+  adminsMods: 'Admins & Moderators',
+  auditLogs: 'Audit Logs',
+  settings: 'Settings',
+  devConsole: 'Developer Console',
+  switchCompany: 'Switch Company',
+  testRole: 'Role View',
+  summaryTitle: 'Plant Attendance Summary',
+  mySummaryTitle: 'My Attendance Summary',
+  insideSite: 'Inside Site',
+  outsideSite: 'Outside Site',
+  addStaff: 'Add Staff',
+  saveStaff: 'Save Staff',
+  salaryType: 'Salary Type',
+  salaryBased: 'Salary Based',
+  dailyWage: 'Daily Wage',
+  contract: 'Contract',
+  baseRate: 'Base Salary / Rate (₹)',
+  shiftIn: 'Shift Entry Time',
+  shiftOut: 'Shift Exit Time',
+  dutyHours: 'Duty Hours',
+  attendanceTemplate: 'Attendance Template',
+  noTemplate: 'Custom / No Template',
+  attendanceTemplates: 'Named Attendance Templates',
+  templateName: 'Template Name',
+  saveTemplate: 'Save Template',
+  updateTemplate: 'Update Template',
+  autoPresent: 'Auto Present',
+  autoAbsent: 'Auto Absent',
+  selfieBased: 'Selfie Based',
+  selfieRequired: 'Selfie Required',
+  captureSelfie: 'Capture Selfie',
+  uploadPhoto: 'Upload Photo',
+  retakeSelfie: 'Retake',
+  confirmSelfieHazri: 'Confirm Selfie & Mark P',
+  locationBased: 'Location Based',
+  trackInOut: 'Track In / Out',
+  allowPreviousDays: 'Allow Previous Days',
+  maxBackdatedDays: 'Max Backdated Days',
+  language: 'Language',
+  themeMode: 'Theme Mode',
+  day: 'Day',
+  night: 'Night',
+  device: 'System',
+  markedBy: 'Marked by',
+  doubleNoteReq: 'Note is required for Double (D) attendance',
+  saveHazriNote: 'Save Attendance & Note',
+  salarySlip: 'Salary Slip',
+  advance: 'Advance',
+  loan: 'Loan',
+  netPayable: 'Net Payable',
+  simulateEnter: 'Simulate Enter (Auto P)',
+  simulateExit: 'Simulate Exit (Time)',
+  overrideReason: 'Override Reason (Logged)',
+  exportJson: 'Export JSON',
+  restoreJson: 'Restore JSON',
+  allUsersDirs: 'All Users & Companies Directory',
+  inspect: 'Inspect',
+  copyDiscord: 'Copy Discord Link',
+  discordCopied: 'Discord link copied'
+};
+
+const COPY = {
+  en: BASE_COPY,
+  hi_latn: {
+    ...BASE_COPY,
+    createAccount: 'Account Banayein',
+    fullName: 'Poora Naam',
+    emailOptional: 'Email (Optional)',
+    confirmPassword: 'Confirm Password',
+    home: 'Home',
+    dailyHazri: 'Daily Hazri',
+    myAttendance: 'Meri Hazri & Advance',
+    addStaff: 'Staff Jodein',
+    saveStaff: 'Staff Save Karein',
+    captureSelfie: 'Selfie Lein',
+    retakeSelfie: 'Dobara Lein',
+    confirmSelfieHazri: 'Selfie Confirm & P Lagayein',
+    attendanceTemplates: 'Attendance Templates',
+    saveTemplate: 'Template Save Karein',
+    language: 'Bhasha (Language)',
+    markedBy: 'Lagaya gaya by',
+    discordCopied: 'Discord link copy ho gaya'
+  },
+  hi: {
+    ...BASE_COPY,
+    builtBy: 'PK द्वारा निर्मित ऐप',
+    createAccount: 'खाता बनाएं',
+    loginTab: 'लॉगिन',
+    fullName: 'पूरा नाम',
+    mobileNo: 'मोबाइल नंबर',
+    emailOptional: 'ईमेल (वैकल्पिक)',
+    password: 'पासवर्ड',
+    confirmPassword: 'पासवर्ड की पुष्टि करें',
+    home: 'डैशबोर्ड',
+    attendance: 'हाज़िरी',
+    dailyHazri: 'दैनिक हाज़िरी',
+    staffList: 'स्टाफ़ सूची',
+    myAttendance: 'मेरी हाज़िरी और एडवांस',
+    reports: 'रिपोर्ट्स',
+    locations: 'लोकेशन (जियो-फ़ेंस)',
+    manageWork: 'कार्य प्रबंधन',
+    broadcast: 'ब्रॉडकास्ट',
+    myApprovals: 'अनुमोदन',
+    adminsMods: 'एडमिन और मॉडरेटर',
+    auditLogs: 'ऑडिट लॉग्स',
+    settings: 'सेटिंग्स',
+    devConsole: 'डेवलपर कंसोल',
+    addStaff: 'स्टाफ़ जोड़ें',
+    saveStaff: 'स्टाफ़ सहेजें',
+    selfieBased: 'सेल्फ़ी आधारित',
+    selfieRequired: 'सेल्फ़ी अनिवार्य',
+    captureSelfie: 'सेल्फ़ी लें',
+    uploadPhoto: 'फ़ोटो अपलोड करें',
+    retakeSelfie: 'दोबारा लें',
+    confirmSelfieHazri: 'सेल्फ़ी पुष्टि और P दर्ज करें',
+    attendanceTemplates: 'हाज़िरी टेम्पलेट्स',
+    saveTemplate: 'टेम्पलेट सहेजें',
+    language: 'भाषा',
+    markedBy: 'द्वारा दर्ज',
+    netPayable: 'कुल देय',
+    discordCopied: 'डिस्कॉर्ड लिंक कॉपी हो गया'
+  },
+  pa: { ...BASE_COPY, home: 'ਡੈਸ਼ਬੋਰਡ', attendance: 'ਹਾਜ਼ਰੀ', settings: 'ਸੈਟਿੰਗਾਂ', language: 'ਭਾਸ਼ਾ' },
+  mr: { ...BASE_COPY, home: 'डॅशबोर्ड', attendance: 'हजेरी', settings: 'सेटिंग्ज', language: 'भाषा' },
+  gu: { ...BASE_COPY, home: 'ડેશબોર્ડ', attendance: 'હાજરી', settings: 'સેટિંગ્સ', language: 'ભાષા' },
+  ta: { ...BASE_COPY, home: 'முகப்பு', attendance: 'வருகை', settings: 'அமைப்புகள்', language: 'மொழி' },
+  te: { ...BASE_COPY, home: 'డ్యాష్‌బోర్డ్', attendance: 'హాజరు', settings: 'సెట్టింగ్‌లు', language: 'భాష' },
+  bn: { ...BASE_COPY, home: 'ড্যাশবোর্ড', attendance: 'হাজিরা', settings: 'সেটিংস', language: 'ভাষা' },
+  kn: { ...BASE_COPY, home: 'ಡ್ಯಾಶ್‌ಬೋರ್ಡ್', attendance: 'ಹಾಜರಾತಿ', settings: 'ಸೆಟ್ಟಿಂಗ್‌ಗಳು', language: 'ಭಾಷೆ' },
+  ur: { ...BASE_COPY, home: 'ڈیش بورڈ', attendance: 'حاضری', settings: 'ترتیبات', language: 'زبان' },
+  ar: { ...BASE_COPY, home: 'لوحة التحكم', attendance: 'الحضور', settings: 'الإعدادات', language: 'اللغة' }
+};
+
+// Safe hash helper for demo/local password matching (never use in production)
+const hashPasswordDemo = (pwd) => {
+  const str = String(pwd || '');
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `fh_demo_${(h >>> 0).toString(16)}`;
+};
+
+// Safe Firebase config/hook integration (no-op fallback when SDK is absent)
+const syncAccountToFirebaseHook = async (config, payload) => {
+  try {
+    if (!config?.projectId || !config?.apiKey) {
+      return { ok: true, mode: 'local_fallback' };
+    }
+    const hook = typeof window !== 'undefined' ? window.__FACTORY_HAZRI_FIREBASE__ : null;
+    if (hook && typeof hook.upsertUserAccount === 'function') {
+      return await hook.upsertUserAccount({ config, payload });
+    }
+    return { ok: true, mode: 'config_saved_local_fallback' };
+  } catch {
+    return { ok: false, mode: 'local_fallback' };
+  }
+};
+
+const getNowTime = () => {
+  try {
+    return new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+  } catch {
+    return '09:00 AM';
+  }
+};
+
+const getTodayISO = () => '2026-12-20';
+
+const formatDateDisplay = (isoDate) => {
+  try {
+    if (!isoDate || typeof isoDate !== 'string') return '';
+    const parts = isoDate.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return isoDate;
+    const [y, m, d] = parts;
+    return new Date(y, m - 1, d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  } catch {
+    return isoDate;
+  }
+};
+
+const shiftDate = (isoDate, delta) => {
+  try {
+    const [y, m, d] = (isoDate || getTodayISO()).split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    dt.setDate(dt.getDate() + delta);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  } catch {
+    return getTodayISO();
+  }
+};
+
+const diffDaysISO = (aISO, bISO) => {
+  try {
+    const [ya, ma, da] = aISO.split('-').map(Number);
+    const [yb, mb, db] = bISO.split('-').map(Number);
+    return Math.round((Date.UTC(ya, ma - 1, da) - Date.UTC(yb, mb - 1, db)) / (1000 * 60 * 60 * 24));
+  } catch {
+    return 0;
+  }
+};
+
+const calculateDutyHours = (startTime, endTime) => {
+  if (!startTime || !endTime) return 0;
+  const [sh, sm] = String(startTime).split(':').map(Number);
+  const [eh, em] = String(endTime).split(':').map(Number);
+  if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return 0;
+  let startMins = sh * 60 + sm;
+  let endMins = eh * 60 + em;
+  if (endMins <= startMins) endMins += 24 * 60;
+  return Math.round(((endMins - startMins) / 60) * 10) / 10;
+};
+
+// Strip actor/attribution fields for Staff self-service views
+const sanitizeAttendanceForStaff = (rec) => {
+  if (!rec || typeof rec !== 'object') return {};
+  return {
+    status: rec.status || '',
+    ot: Number(rec.ot) || 0,
+    fine: Number(rec.fine) || 0,
+    note: rec.note || '',
+    entryTime: rec.entryTime || '',
+    exitTime: rec.exitTime || '',
+    selfieUrl: rec.selfieUrl || '',
+    selfieMode: rec.selfieMode || '',
+    time: rec.time || ''
+  };
+};
+
+const STATUS_META = {
+  P: { label: 'Present', bg: 'bg-emerald-500', border: 'border-emerald-500' },
+  A: { label: 'Absent', bg: 'bg-rose-500', border: 'border-rose-500' },
+  D: { label: 'Double', bg: 'bg-indigo-600', border: 'border-indigo-600' },
+  H: { label: 'Half', bg: 'bg-amber-500', border: 'border-amber-500' }
+};
+
+const DEFAULT_NAMED_TEMPLATES = [
+  {
+    id: 'tpl_auto_present',
+    name: 'Auto Present',
+    autoPresent: true,
+    autoAbsent: false,
+    selfieBased: false,
+    locationBased: true,
+    trackInOut: true,
+    allowPreviousDays: true,
+    maxBackdatedDays: 7,
+    shiftStart: '09:00',
+    shiftEnd: '18:00'
+  },
+  {
+    id: 'tpl_geo_shift',
+    name: 'Geo-Fence Shift',
+    autoPresent: false,
+    autoAbsent: false,
+    selfieBased: false,
+    locationBased: true,
+    trackInOut: true,
+    allowPreviousDays: false,
+    maxBackdatedDays: 3,
+    shiftStart: '08:00',
+    shiftEnd: '20:00'
+  },
+  {
+    id: 'tpl_selfie_inout',
+    name: 'Selfie + In/Out',
+    autoPresent: false,
+    autoAbsent: true,
+    selfieBased: true,
+    locationBased: true,
+    trackInOut: true,
+    allowPreviousDays: true,
+    maxBackdatedDays: 5,
+    shiftStart: '09:30',
+    shiftEnd: '18:30'
+  }
+];
+
+const INITIAL_ACCOUNTS = [
+  {
+    id: 'acc_pk',
+    name: 'PK',
+    mobile: '9811001100',
+    email: 'pk@factoryhazri.app',
+    passwordHash: hashPasswordDemo('123456'),
+    role: 'Admin'
+  }
+];
+
+const INITIAL_COMPANIES = [
+  {
+    id: 'comp1',
+    name: 'Gangotri Pipes',
+    location: 'Rai Industrial Area, Sonipat',
+    geoFence: { lat: 28.9942, lng: 77.1276, radiusMeters: 150, insideSite: false },
+    templates: DEFAULT_NAMED_TEMPLATES,
+    activeTemplateId: 'tpl_geo_shift',
+    roleForUser: 'Admin',
+    shifts: 'Day (08:00–20:00) / Night (20:00–08:00)',
+    staff: [
+      {
+        id: 's1',
+        name: 'Rajesh Sharma',
+        phone: '9812345601',
+        role: 'Extrusion Operator',
+        dept: 'Production',
+        salaryType: 'salary',
+        salary: 22000,
+        shiftStart: '08:00',
+        shiftEnd: '20:00',
+        templateId: 'tpl_geo_shift',
+        geoEnabled: true,
+        selfieRequired: true,
+        trackInOut: true,
+        advances: [{ id: 'a1', date: '2026-12-05', amount: 3000, note: 'Household expense', addedBy: 'PK' }]
+      },
+      {
+        id: 's2',
+        name: 'Amit Kumar Verma',
+        phone: '9812345602',
+        role: 'Pipe Cutter',
+        dept: 'Production',
+        salaryType: 'daily',
+        salary: 750,
+        shiftStart: '09:00',
+        shiftEnd: '18:00',
+        templateId: 'tpl_auto_present',
+        geoEnabled: true,
+        selfieRequired: false,
+        trackInOut: true,
+        advances: [{ id: 'a2', date: '2026-12-10', amount: 1500, note: 'Weekly advance', addedBy: 'Suresh Mod' }]
+      },
+      {
+        id: 's3',
+        name: 'Suresh Yadav',
+        phone: '9812345603',
+        role: 'Mixing Supervisor',
+        dept: 'Raw Material',
+        salaryType: 'contract',
+        salary: 24000,
+        shiftStart: '08:30',
+        shiftEnd: '17:30',
+        templateId: 'tpl_selfie_inout',
+        geoEnabled: false,
+        selfieRequired: true,
+        trackInOut: true,
+        advances: []
+      }
+    ],
+    attendance: {
+      '2026-12-20': {
+        s1: { status: 'D', ot: 2, fine: 0, note: 'Night extrusion line 2 extra run', entryTime: '07:55 AM', exitTime: '', selfieUrl: '', selfieMode: '', by: 'PK', time: '09:15 AM' },
+        s2: { status: 'P', ot: 0, fine: 0, note: 'Auto geo-entry', entryTime: '08:12 AM', exitTime: '05:40 PM', selfieUrl: '', selfieMode: '', by: 'GeoFence', time: '08:12 AM' },
+        s3: { status: 'P', ot: 1, fine: 0, note: 'Batch #402 resin mix', entryTime: '08:25 AM', exitTime: '', selfieUrl: '', selfieMode: '', by: 'Suresh Mod', time: '08:32 AM' }
+      },
+      '2026-12-19': {
+        s1: { status: 'P', ot: 0, fine: 0, note: '', entryTime: '08:00 AM', exitTime: '08:10 PM', selfieUrl: '', by: 'PK', time: '08:20 AM' },
+        s2: { status: 'D', ot: 0, fine: 0, note: 'Urgent 4-inch cutting', entryTime: '07:50 AM', exitTime: '08:30 PM', selfieUrl: '', by: 'Suresh Mod', time: '08:40 AM' }
+      }
+    },
+    admins: [
+      { id: 'ad1', name: 'PK', phone: '9811001100', role: 'Admin' },
+      { id: 'ad2', name: 'Suresh Mod', phone: '9811002200', role: 'Moderator' }
+    ],
+    approvals: [
+      { id: 'ap1', staffId: 's2', staffName: 'Amit Kumar Verma', type: 'Advance Request', amount: '₹1,500', date: '20 Dec 2026', note: 'Bike repair', status: 'Pending' }
+    ],
+    logs: [
+      { id: 'l1', action: 'GEO_ENTRY', target: 'Amit Kumar Verma', actor: 'GeoFence', date: '20 Dec 2026', time: '08:12 AM', note: 'Auto-marked P (Entry: 08:12 AM)' },
+      { id: 'l2', action: 'Marked D', target: 'Rajesh Sharma', actor: 'PK', date: '20 Dec 2026', time: '09:15 AM', note: 'Night extrusion line 2 extra run' }
+    ]
+  },
+  {
+    id: 'comp2',
+    name: 'MAX Filters',
+    location: 'Sector 38, Rai',
+    geoFence: { lat: 28.9885, lng: 77.119, radiusMeters: 120, insideSite: false },
+    templates: DEFAULT_NAMED_TEMPLATES,
+    activeTemplateId: 'tpl_auto_present',
+    roleForUser: 'Manager',
+    shifts: 'General Shift (09:00–18:00)',
+    staff: [
+      {
+        id: 'm1',
+        name: 'Manoj Tiwari',
+        phone: '9812345699',
+        role: 'Assembly Lead',
+        dept: 'Assembly',
+        salaryType: 'salary',
+        salary: 19500,
+        shiftStart: '09:00',
+        shiftEnd: '18:00',
+        templateId: 'tpl_auto_present',
+        geoEnabled: true,
+        selfieRequired: true,
+        trackInOut: true,
+        advances: []
+      }
+    ],
+    attendance: {
+      '2026-12-20': {
+        m1: { status: 'P', ot: 1, fine: 0, note: 'Extra packaging', entryTime: '08:58 AM', exitTime: '', selfieUrl: '', by: 'PK', time: '09:10 AM' }
+      }
+    },
+    admins: [{ id: 'mad1', name: 'PK', phone: '9811001100', role: 'Admin' }],
+    approvals: [],
+    logs: [{ id: 'ml1', action: 'Marked P', target: 'Manoj Tiwari', actor: 'PK', date: '20 Dec 2026', time: '09:10 AM', note: 'General shift' }]
+  }
+];
+
+const sanitizeCompany = (c, fallback) => {
+  if (!c || typeof c !== 'object') return fallback;
+  const tplList =
+    Array.isArray(c.templates) && c.templates.length > 0
+      ? c.templates.map((t, idx) => ({
+          id: t?.id || `tpl_${idx}`,
+          name: t?.name || `Template ${idx + 1}`,
+          autoPresent: Boolean(t?.autoPresent),
+          autoAbsent: Boolean(t?.autoAbsent),
+          selfieBased: Boolean(t?.selfieBased),
+          locationBased: t?.locationBased !== false,
+          trackInOut: t?.trackInOut !== false,
+          allowPreviousDays: t?.allowPreviousDays !== false,
+          maxBackdatedDays: Number(t?.maxBackdatedDays) || 7,
+          shiftStart: t?.shiftStart || '09:00',
+          shiftEnd: t?.shiftEnd || '18:00'
+        }))
+      : DEFAULT_NAMED_TEMPLATES;
+
+  return {
+    id: c.id || fallback?.id || `comp_${Date.now()}`,
+    name: c.name || fallback?.name || 'Factory',
+    location: c.location || fallback?.location || 'Main Plant',
+    geoFence: {
+      lat: Number(c.geoFence?.lat) || 28.9942,
+      lng: Number(c.geoFence?.lng) || 77.1276,
+      radiusMeters: Number(c.geoFence?.radiusMeters) || 150,
+      insideSite: Boolean(c.geoFence?.insideSite)
+    },
+    templates: tplList,
+    activeTemplateId: c.activeTemplateId || tplList[0]?.id || 'tpl_auto_present',
+    roleForUser: c.roleForUser || fallback?.roleForUser || 'Admin',
+    shifts: c.shifts || fallback?.shifts || 'Day / Night',
+    staff: Array.isArray(c.staff)
+      ? c.staff.map((s) => ({
+          ...s,
+          salaryType: s?.salaryType || 'salary',
+          salary: Number(s?.salary) || 0,
+          shiftStart: s?.shiftStart || '09:00',
+          shiftEnd: s?.shiftEnd || '18:00',
+          templateId: s?.templateId || '',
+          geoEnabled: s?.geoEnabled !== false,
+          selfieRequired: Boolean(s?.selfieRequired),
+          trackInOut: s?.trackInOut !== false,
+          advances: Array.isArray(s?.advances) ? s.advances : []
+        }))
+      : [],
+    attendance: c.attendance && typeof c.attendance === 'object' ? c.attendance : {},
+    admins: Array.isArray(c.admins) && c.admins.length > 0 ? c.admins : [{ id: 'ad_def', name: 'PK', phone: '9811001100', role: 'Admin' }],
+    approvals: Array.isArray(c.approvals) ? c.approvals : [],
+    logs: Array.isArray(c.logs) ? c.logs : []
+  };
+};
+
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+  handleReset = () => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(STORAGE_KEY);
+      }
+    } catch {
+      // safe no-op
+    }
+    this.setState({ hasError: false, error: null });
+    try {
+      window.location.reload();
+    } catch {
+      // safe no-op
+    }
+  };
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen w-full bg-slate-950 text-white flex items-center justify-center p-6">
+          <div className="w-full max-w-sm rounded-3xl bg-slate-900 border border-slate-800 p-6 text-center space-y-4">
+            <AlertCircle className="w-10 h-10 text-rose-400 mx-auto" />
+            <h2 className="text-lg font-bold">Preview Recovery</h2>
+            <p className="text-xs text-slate-400">{this.state.error?.message || 'Unexpected render error'}</p>
+            <button onClick={this.handleReset} className="w-full py-3 rounded-xl bg-blue-600 text-white text-sm font-semibold">
+              Reload Preview
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function FactoryHazriAppInner() {
+  const loadSaved = () => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      if (!p || typeof p !== 'object') return null;
+      const comps =
+        Array.isArray(p.companies) && p.companies.length > 0
+          ? p.companies.map((c, i) => sanitizeCompany(c, INITIAL_COMPANIES[i] || INITIAL_COMPANIES[0]))
+          : INITIAL_COMPANIES;
+      const accs = Array.isArray(p.accounts) && p.accounts.length > 0 ? p.accounts : INITIAL_ACCOUNTS;
+      return { ...p, companies: comps, accounts: accs };
+    } catch {
+      return null;
+    }
+  };
+
+  const saved = useMemo(() => loadSaved(), []);
+
+  const [lang, setLang] = useState(saved?.lang && COPY[saved.lang] ? saved.lang : 'en');
+  const langMeta = LANGUAGES.find((l) => l.id === lang) || LANGUAGES[0];
+  const t = { ...BASE_COPY, ...(COPY[lang] || {}) };
+
+  const [themeMode, setThemeMode] = useState(saved?.themeMode || 'system');
+  const [systemDark, setSystemDark] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const cb = (e) => setSystemDark(Boolean(e.matches));
+      mq.addEventListener('change', cb);
+      return () => mq.removeEventListener('change', cb);
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  const isDark = themeMode === 'night' || (themeMode === 'system' && systemDark);
+
+  // Auth & Firebase config
+  const [onboardingStep, setOnboardingStep] = useState(saved?.onboardingStep || 'auth');
+  const [authMode, setAuthMode] = useState('login');
+  const [showFirebaseConfig, setShowFirebaseConfig] = useState(false);
+  const [firebaseConfig, setFirebaseConfig] = useState(
+    saved?.firebaseConfig || { projectId: '', apiKey: '', collection: 'users' }
+  );
+  const [accounts, setAccounts] = useState(saved?.accounts || INITIAL_ACCOUNTS);
+  const [authForm, setAuthForm] = useState({
+    name: '',
+    mobile: '9811001100',
+    email: '',
+    password: '',
+    confirmPassword: ''
+  });
+  const [showPassword, setShowPassword] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [userProfile, setUserProfile] = useState(
+    saved?.user || { name: 'PK', phone: '9811001100', email: 'pk@factoryhazri.app', role: 'Admin' }
+  );
+
+  // Role & Dev Console Gate
+  const [accessRole, setAccessRole] = useState(saved?.accessRole || 'developer');
+  const [devUnlocked, setDevUnlocked] = useState(saved?.devUnlocked ?? true);
+  const [devPinInput, setDevPinInput] = useState('');
+  const [selfStaffId, setSelfStaffId] = useState(saved?.selfStaffId || 's1');
+
+  // Companies & Navigation
+  const [companies, setCompanies] = useState(saved?.companies || INITIAL_COMPANIES);
+  const [activeCompanyId, setActiveCompanyId] = useState(saved?.activeCompanyId || INITIAL_COMPANIES[0].id);
+  const [activeActor, setActiveActor] = useState(saved?.activeActor || 'PK');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [screen, setScreen] = useState('home');
+  const [selectedDate, setSelectedDate] = useState(getTodayISO());
+  const [selectedStaffId, setSelectedStaffId] = useState(null);
+  const [profileTab, setProfileTab] = useState('attendance');
+  const [profileSortAsc, setProfileSortAsc] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [logFilter, setLogFilter] = useState('ALL');
+  const [toast, setToast] = useState(null);
+  const [copiedDiscord, setCopiedDiscord] = useState(false);
+
+  // Modals & Drafts
+  const [showCreateComp, setShowCreateComp] = useState(false);
+  const [newComp, setNewComp] = useState({ name: '', location: '', shifts: 'Day / Night' });
+  const [attModalStaff, setAttModalStaff] = useState(null);
+  const [attModalDate, setAttModalDate] = useState(getTodayISO());
+  const [attForm, setAttForm] = useState({ status: 'P', ot: 0, fine: 0, note: '' });
+
+  // Selfie Capture State
+  const [selfieModal, setSelfieModal] = useState(null);
+  const [selfiePreview, setSelfiePreview] = useState('');
+  const [selfieSourceMode, setSelfieSourceMode] = useState('');
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  // Templates State
+  const [editingTplId, setEditingTplId] = useState(null);
+  const [tplDraft, setTplDraft] = useState({
+    name: '',
+    autoPresent: false,
+    autoAbsent: false,
+    selfieBased: false,
+    locationBased: true,
+    trackInOut: true,
+    allowPreviousDays: true,
+    maxBackdatedDays: 7,
+    shiftStart: '09:00',
+    shiftEnd: '18:00'
+  });
+
+  // Add Staff State
+  const [showAddStaff, setShowAddStaff] = useState(false);
+  const [newStaff, setNewStaff] = useState({
+    name: '',
+    phone: '',
+    role: 'Operator',
+    dept: 'Production',
+    salaryType: 'salary',
+    salary: '',
+    templateId: 'tpl_auto_present',
+    shiftStart: '09:00',
+    shiftEnd: '18:00',
+    geoEnabled: true,
+    selfieRequired: false,
+    trackInOut: true
+  });
+
+  const [showAddAdmin, setShowAddAdmin] = useState(false);
+  const [newAdmin, setNewAdmin] = useState({ name: '', phone: '', role: 'Moderator' });
+  const [showAddAdvance, setShowAddAdvance] = useState(false);
+  const [newAdvance, setNewAdvance] = useState({ amount: '', note: '' });
+  const [devOverrideReason, setDevOverrideReason] = useState('');
+  const [jsonBackupText, setJsonBackupText] = useState('');
+  const [broadcastMsg, setBroadcastMsg] = useState('');
+  const [broadcasts, setBroadcasts] = useState([
+    { id: 'b1', text: 'All line operators report to Unit A tomorrow at 08:00 AM.', by: 'PK', time: '10:30 AM' }
+  ]);
+
+  // Safe localStorage persistence
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          lang,
+          themeMode,
+          onboardingStep,
+          firebaseConfig,
+          accounts,
+          user: userProfile,
+          accessRole,
+          devUnlocked,
+          selfStaffId,
+          companies,
+          activeCompanyId,
+          activeActor
+        })
+      );
+    } catch {
+      // safe no-op
+    }
+  }, [
+    lang,
+    themeMode,
+    onboardingStep,
+    firebaseConfig,
+    accounts,
+    userProfile,
+    accessRole,
+    devUnlocked,
+    selfStaffId,
+    companies,
+    activeCompanyId,
+    activeActor
+  ]);
+
+  // Safe DOM dir guard
+  useEffect(() => {
+    try {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.dir = langMeta.rtl ? 'rtl' : 'ltr';
+      }
+    } catch {
+      // safe no-op
+    }
+  }, [langMeta.rtl]);
+
+  const stopCameraStream = () => {
+    try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((tr) => tr.stop());
+        streamRef.current = null;
+      }
+    } catch {
+      // safe no-op
+    }
+    setCameraActive(false);
+  };
+
+  useEffect(() => () => stopCameraStream(), []);
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2400);
+  };
+
+  const safeCompanies = Array.isArray(companies) && companies.length > 0 ? companies : INITIAL_COMPANIES;
+  const activeCompany = safeCompanies.find((c) => c?.id === activeCompanyId) || safeCompanies[0] || INITIAL_COMPANIES[0];
+  const staffList = Array.isArray(activeCompany?.staff) ? activeCompany.staff : [];
+  const attendanceMap = activeCompany?.attendance || {};
+  const dayRecords = attendanceMap[selectedDate] || {};
+  const adminsList = activeCompany?.admins || [];
+  const approvalsList = activeCompany?.approvals || [];
+  const logsList = activeCompany?.logs || [];
+  const templatesList = activeCompany?.templates || DEFAULT_NAMED_TEMPLATES;
+  const activeTemplate = templatesList.find((tp) => tp.id === activeCompany?.activeTemplateId) || templatesList[0] || null;
+  const geoFence = activeCompany?.geoFence || { lat: 28.9942, lng: 77.1276, radiusMeters: 150, insideSite: false };
+
+  const isStaffRole = accessRole === 'staff';
+  const isDevRole = accessRole === 'developer';
+  const canManage = !isStaffRole;
+
+  const visibleStaffList = useMemo(() => {
+    if (!isStaffRole) return staffList;
+    const match = staffList.filter((s) => s.id === selfStaffId);
+    return match.length > 0 ? match : staffList.slice(0, 1);
+  }, [isStaffRole, staffList, selfStaffId]);
+
+  const currentSelfStaff = staffList.find((s) => s.id === selfStaffId) || staffList[0] || null;
+
+  const todaySummary = useMemo(() => {
+    let P = 0, A = 0, D = 0, H = 0, ot = 0;
+    visibleStaffList.forEach((s) => {
+      const rec = dayRecords[s?.id];
+      if (!rec) return;
+      if (rec.status === 'P') P += 1;
+      if (rec.status === 'A') A += 1;
+      if (rec.status === 'D') D += 1;
+      if (rec.status === 'H') H += 1;
+      ot += Number(rec.ot) || 0;
+    });
+    return { P, A, D, H, ot };
+  }, [visibleStaffList, dayRecords]);
+
+  const updateActiveCompany = (updater) => {
+    setCompanies((prev) =>
+      prev.map((c) => {
+        if (c?.id === activeCompany?.id) {
+          const safeCurrent = sanitizeCompany(c, activeCompany);
+          return sanitizeCompany(updater(safeCurrent), safeCurrent);
+        }
+        return c;
+      })
+    );
+  };
+
+  const actorTag = isDevRole ? `${activeActor} [DEV OVERRIDE]` : activeActor;
+
+  // --- Auth Handlers ---
+  const handleRegisterAccount = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    const cleanMobile = authForm.mobile.replace(/\D/g, '');
+    if (!authForm.name.trim()) return setAuthError('Please enter full name.');
+    if (cleanMobile.length < 10) return setAuthError('Enter a valid 10-digit mobile number.');
+    if (authForm.password.length < 4) return setAuthError('Password must be at least 4 characters.');
+    if (authForm.password !== authForm.confirmPassword) return setAuthError('Passwords do not match.');
+
+    if (accounts.some((a) => a.mobile === cleanMobile)) {
+      return setAuthError('Mobile number already registered. Switch to Login.');
+    }
+
+    const newAcc = {
+      id: `acc_${Date.now()}`,
+      name: authForm.name.trim(),
+      mobile: cleanMobile,
+      email: authForm.email.trim() || `${cleanMobile}@factoryhazri.app`,
+      passwordHash: hashPasswordDemo(authForm.password),
+      role: 'Admin'
+    };
+
+    setAccounts((prev) => [newAcc, ...prev]);
+    setUserProfile({ name: newAcc.name, phone: newAcc.mobile, email: newAcc.email, role: 'Admin' });
+    setActiveActor(newAcc.name);
+    await syncAccountToFirebaseHook(firebaseConfig, { uid: newAcc.id, mobile: newAcc.mobile, event: 'register' });
+    showToast('Account created & saved');
+    setOnboardingStep('company');
+  };
+
+  const handleLoginAccount = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    const cleanMobile = authForm.mobile.replace(/\D/g, '');
+    if (cleanMobile.length < 10) return setAuthError('Enter a valid 10-digit mobile number.');
+    if (!authForm.password) return setAuthError('Enter your password.');
+
+    const matched = accounts.find((a) => a.mobile === cleanMobile);
+    if (!matched) return setAuthError('Account not found. Create an account first.');
+    if (matched.passwordHash !== hashPasswordDemo(authForm.password)) {
+      return setAuthError('Mobile number or password does not match.');
+    }
+
+    setUserProfile({ name: matched.name, phone: matched.mobile, email: matched.email, role: matched.role || 'Admin' });
+    setActiveActor(matched.name);
+    await syncAccountToFirebaseHook(firebaseConfig, { uid: matched.id, mobile: matched.mobile, event: 'login' });
+    showToast(`Welcome back, ${matched.name}`);
+    setOnboardingStep('company');
+  };
+
+  // --- Selfie Camera & File Upload ---
+  const openSelfieModal = (staff, status = 'P', targetDate = selectedDate) => {
+    stopCameraStream();
+    setCameraError('');
+    setSelfiePreview('');
+    setSelfieSourceMode('');
+    setSelfieModal({ staff, status, targetDate });
+  };
+
+  const startFrontCamera = async () => {
+    setCameraError('');
+    try {
+      if (!navigator?.mediaDevices?.getUserMedia) {
+        setCameraError('Camera API unavailable. Use Upload Photo fallback.');
+        return;
+      }
+      stopCameraStream();
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      streamRef.current = stream;
+      setCameraActive(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      }, 60);
+    } catch {
+      setCameraError('Camera permission denied/blocked. Use Upload Photo fallback.');
+    }
+  };
+
+  const capturePhotoFromVideo = () => {
+    try {
+      const video = videoRef.current;
+      if (!video) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth || 320;
+      canvas.height = video.videoHeight || 240;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      setSelfiePreview(dataUrl);
+      setSelfieSourceMode('camera');
+      stopCameraStream();
+    } catch {
+      setCameraError('Unable to snap frame. Try Upload Photo.');
+    }
+  };
+
+  const handleSelfieFileUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSelfiePreview(reader.result);
+        setSelfieSourceMode('upload');
+        stopCameraStream();
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const confirmSelfieAttendance = () => {
+    if (!selfieModal?.staff || !selfiePreview) return;
+    const { staff, status, targetDate } = selfieModal;
+    const now = getNowTime();
+    const trackInOut = staff.trackInOut !== false && (activeTemplate?.trackInOut ?? true);
+    updateActiveCompany((c) => {
+      const currDay = c.attendance[targetDate] || {};
+      const currRec = currDay[staff.id] || { ot: 0, fine: 0, note: '', entryTime: '', exitTime: '' };
+      return {
+        ...c,
+        attendance: {
+          ...c.attendance,
+          [targetDate]: {
+            ...currDay,
+            [staff.id]: {
+              ...currRec,
+              status,
+              entryTime: trackInOut ? currRec.entryTime || now : '',
+              selfieUrl: selfiePreview,
+              selfieMode: selfieSourceMode || 'camera',
+              note: currRec.note || `Selfie verified (${selfieSourceMode || 'camera'})`,
+              by: isStaffRole ? `${staff.name} (Selfie)` : actorTag,
+              time: now
+            }
+          }
+        },
+        logs: [
+          {
+            id: `slf${Date.now()}`,
+            action: 'SELFIE_ENTRY',
+            target: staff.name,
+            actor: isStaffRole ? `${staff.name} (Self)` : actorTag,
+            date: formatDateDisplay(targetDate),
+            time: now,
+            note: `Selfie verified via ${selfieSourceMode || 'camera'} • Status ${status}`
+          },
+          ...(c.logs || [])
+        ]
+      };
+    });
+    stopCameraStream();
+    setSelfieModal(null);
+    setSelfiePreview('');
+    showToast(`Selfie verified for ${staff.name}`);
+  };
+
+  const canEditDate = (targetDate) => {
+    if (isDevRole) return true;
+    const diff = diffDaysISO(getTodayISO(), targetDate);
+    const maxDays = activeTemplate?.maxBackdatedDays ?? 7;
+    if (diff > 0 && activeTemplate && !activeTemplate.allowPreviousDays) return false;
+    if (diff > maxDays) return false;
+    return true;
+  };
+
+  const isSelfieRequiredForStaff = (staff) => {
+    const tpl = templatesList.find((tp) => tp.id === staff?.templateId);
+    return Boolean(staff?.selfieRequired || tpl?.selfieBased);
+  };
+
+  const markAttendanceStatus = (staff, status, targetDate = selectedDate) => {
+    if (!canManage || !staff?.id) return;
+    if (!canEditDate(targetDate)) {
+      showToast(`Backdated edits limited to ${activeTemplate?.maxBackdatedDays ?? 7} days`);
+      return;
+    }
+    if (status !== 'A' && isSelfieRequiredForStaff(staff) && !attendanceMap[targetDate]?.[staff.id]?.selfieUrl) {
+      openSelfieModal(staff, status, targetDate);
+      return;
+    }
+    const now = getNowTime();
+    const prevRec = attendanceMap[targetDate]?.[staff.id] || {};
+    const trackInOut = staff.trackInOut !== false && (activeTemplate?.trackInOut ?? true);
+    updateActiveCompany((c) => {
+      const currDay = c.attendance[targetDate] || {};
+      const currRec = currDay[staff.id] || { ot: 0, fine: 0, note: '', entryTime: '', exitTime: '' };
+      return {
+        ...c,
+        attendance: {
+          ...c.attendance,
+          [targetDate]: {
+            ...currDay,
+            [staff.id]: {
+              ...currRec,
+              status,
+              entryTime: trackInOut ? currRec.entryTime || (status !== 'A' ? now : '') : '',
+              by: actorTag,
+              time: now
+            }
+          }
+        },
+        logs: [
+          {
+            id: `log${Date.now()}${Math.random().toString(36).slice(2, 5)}`,
+            action: isDevRole ? `DEV OVERRIDE: Marked ${status}` : `Marked ${status}`,
+            target: staff.name,
+            actor: actorTag,
+            date: formatDateDisplay(targetDate),
+            time: now,
+            note: status === 'D' ? 'Double shift (note required)' : STATUS_META[status]?.label || status
+          },
+          ...(c.logs || [])
+        ]
+      };
+    });
+
+    if (status === 'D') {
+      setAttModalDate(targetDate);
+      setAttForm({ status: 'D', ot: Number(prevRec.ot) || 0, fine: Number(prevRec.fine) || 0, note: prevRec.note || '' });
+      setAttModalStaff(staff);
+    } else {
+      showToast(`${staff.name}: ${STATUS_META[status]?.label || status}`);
+    }
+  };
+
+  const openAttDetail = (staff, targetDate = selectedDate) => {
+    if (!staff?.id) return;
+    const r = attendanceMap[targetDate]?.[staff.id] || { status: 'P', ot: 0, fine: 0, note: '' };
+    setAttModalDate(targetDate);
+    setAttForm({ status: r.status || 'P', ot: Number(r.ot) || 0, fine: Number(r.fine) || 0, note: r.note || '' });
+    setAttModalStaff(staff);
+  };
+
+  const saveAttDetail = () => {
+    if (!canManage || !attModalStaff?.id) return;
+    if (!canEditDate(attModalDate)) {
+      showToast(`Backdated edits limited to ${activeTemplate?.maxBackdatedDays ?? 7} days`);
+      return;
+    }
+    if (attForm.status === 'D' && !attForm.note.trim()) {
+      showToast(t.doubleNoteReq);
+      return;
+    }
+    const now = getNowTime();
+    const targetDate = attModalDate || selectedDate;
+    const prevRec = attendanceMap[targetDate]?.[attModalStaff.id] || {};
+    const trackInOut = attModalStaff.trackInOut !== false && (activeTemplate?.trackInOut ?? true);
+    updateActiveCompany((c) => ({
+      ...c,
+      attendance: {
+        ...c.attendance,
+        [targetDate]: {
+          ...(c.attendance[targetDate] || {}),
+          [attModalStaff.id]: {
+            status: attForm.status,
+            ot: Number(attForm.ot) || 0,
+            fine: Number(attForm.fine) || 0,
+            note: attForm.note.trim(),
+            entryTime: trackInOut ? prevRec.entryTime || (attForm.status !== 'A' ? now : '') : '',
+            exitTime: trackInOut ? prevRec.exitTime || '' : '',
+            selfieUrl: prevRec.selfieUrl || '',
+            selfieMode: prevRec.selfieMode || '',
+            by: actorTag,
+            time: now
+          }
+        }
+      },
+      logs: [
+        {
+          id: `log${Date.now()}${Math.random().toString(36).slice(2, 5)}`,
+          action: isDevRole ? `DEV OVERRIDE: ${attForm.status}` : `Updated ${attForm.status}`,
+          target: attModalStaff.name,
+          actor: actorTag,
+          date: formatDateDisplay(targetDate),
+          time: now,
+          note: `${attForm.note.trim()} ${Number(attForm.ot) ? `• OT ${attForm.ot}h` : ''} ${Number(attForm.fine) ? `• Fine ₹${attForm.fine}` : ''}`.trim()
+        },
+        ...(c.logs || [])
+      ]
+    }));
+    showToast(`Saved for ${attModalStaff.name}`);
+    setAttModalStaff(null);
+  };
+
+  // --- Named Templates CRUD ---
+  const handleSaveTemplate = (e) => {
+    e.preventDefault();
+    if (!canManage || !tplDraft.name.trim()) return;
+    const now = getNowTime();
+    if (editingTplId) {
+      updateActiveCompany((c) => ({
+        ...c,
+        templates: c.templates.map((tp) => (tp.id === editingTplId ? { ...tp, ...tplDraft, name: tplDraft.name.trim() } : tp)),
+        logs: [{ id: `tpl_u${Date.now()}`, action: 'Updated Template', target: tplDraft.name.trim(), actor: actorTag, date: formatDateDisplay(selectedDate), time: now, note: `${tplDraft.shiftStart}–${tplDraft.shiftEnd}` }, ...(c.logs || [])]
+      }));
+      showToast(`Template "${tplDraft.name.trim()}" updated`);
+    } else {
+      const id = `tpl_${Date.now()}`;
+      const created = { id, ...tplDraft, name: tplDraft.name.trim() };
+      updateActiveCompany((c) => ({
+        ...c,
+        templates: [created, ...c.templates],
+        activeTemplateId: id,
+        logs: [{ id: `tpl_c${Date.now()}`, action: 'Created Template', target: created.name, actor: actorTag, date: formatDateDisplay(selectedDate), time: now, note: `${created.shiftStart}–${created.shiftEnd}` }, ...(c.logs || [])]
+      }));
+      showToast(`Template "${created.name}" saved`);
+    }
+    setEditingTplId(null);
+    setTplDraft({ name: '', autoPresent: false, autoAbsent: false, selfieBased: false, locationBased: true, trackInOut: true, allowPreviousDays: true, maxBackdatedDays: 7, shiftStart: '09:00', shiftEnd: '18:00' });
+  };
+
+  const deleteTemplate = (tpl) => {
+    if (!canManage || templatesList.length <= 1) return;
+    updateActiveCompany((c) => {
+      const remaining = c.templates.filter((x) => x.id !== tpl.id);
+      return {
+        ...c,
+        templates: remaining,
+        activeTemplateId: c.activeTemplateId === tpl.id ? remaining[0]?.id || '' : c.activeTemplateId,
+        logs: [{ id: `tpl_d${Date.now()}`, action: 'Deleted Template', target: tpl.name, actor: actorTag, date: formatDateDisplay(selectedDate), time: getNowTime(), note: '' }, ...(c.logs || [])]
+      };
+    });
+    showToast(`Deleted "${tpl.name}"`);
+  };
+
+  // --- Geo-Fence Simulation ---
+  const simulateGeoEnter = () => {
+    const now = getNowTime();
+    const targetStaffIds = staffList.filter((s) => s.geoEnabled).map((s) => s.id);
+    updateActiveCompany((c) => {
+      const currDay = { ...(c.attendance[selectedDate] || {}) };
+      targetStaffIds.forEach((sid) => {
+        const prev = currDay[sid] || { status: 'P', ot: 0, fine: 0, note: '', entryTime: '', exitTime: '' };
+        currDay[sid] = { ...prev, status: prev.status === 'D' ? 'D' : 'P', entryTime: prev.entryTime || now, note: prev.note || 'Auto geo-fence entry', by: 'GeoFence', time: now };
+      });
+      const newLogs = targetStaffIds.map((sid) => {
+        const st = c.staff.find((x) => x.id === sid);
+        return { id: `geo${Date.now()}${sid}`, action: 'GEO_ENTRY', target: st?.name || sid, actor: 'GeoFence', date: formatDateDisplay(selectedDate), time: now, note: `Inside ${c.geoFence.radiusMeters}m radius → Auto P (Entry: ${now})` };
+      });
+      return { ...c, geoFence: { ...c.geoFence, insideSite: true }, attendance: { ...c.attendance, [selectedDate]: currDay }, logs: [...newLogs, ...(c.logs || [])] };
+    });
+    showToast(`GEO_ENTRY: ${targetStaffIds.length} staff auto-marked P`);
+  };
+
+  const simulateGeoExit = () => {
+    const now = getNowTime();
+    const targetStaffIds = staffList.filter((s) => s.geoEnabled).map((s) => s.id);
+    updateActiveCompany((c) => {
+      const currDay = { ...(c.attendance[selectedDate] || {}) };
+      targetStaffIds.forEach((sid) => {
+        const prev = currDay[sid] || { status: 'P', ot: 0, fine: 0, note: '', entryTime: now, exitTime: '' };
+        currDay[sid] = { ...prev, entryTime: prev.entryTime || '08:00 AM', exitTime: now, by: 'GeoFence', time: now };
+      });
+      const newLogs = targetStaffIds.map((sid) => {
+        const st = c.staff.find((x) => x.id === sid);
+        return { id: `geox${Date.now()}${sid}`, action: 'GEO_EXIT', target: st?.name || sid, actor: 'GeoFence', date: formatDateDisplay(selectedDate), time: now, note: `Exited ${c.geoFence.radiusMeters}m radius (Exit: ${now})` };
+      });
+      return { ...c, geoFence: { ...c.geoFence, insideSite: false }, attendance: { ...c.attendance, [selectedDate]: currDay }, logs: [...newLogs, ...(c.logs || [])] };
+    });
+    showToast(`GEO_EXIT: Exit time ${now} recorded`);
+  };
+
+  const applyTemplateToDate = (mode) => {
+    if (!canManage) return;
+    const now = getNowTime();
+    updateActiveCompany((c) => {
+      const currDay = { ...(c.attendance[selectedDate] || {}) };
+      c.staff.forEach((st) => {
+        if (!currDay[st.id]?.status) {
+          currDay[st.id] = {
+            status: mode,
+            ot: 0,
+            fine: 0,
+            note: `Template (${activeTemplate?.name || 'Default'}): ${mode === 'P' ? 'Auto Present' : 'Auto Absent'}`,
+            entryTime: mode === 'P' && st.trackInOut !== false ? now : '',
+            exitTime: '',
+            selfieUrl: '',
+            by: `Template (${actorTag})`,
+            time: now
+          };
+        }
+      });
+      return {
+        ...c,
+        attendance: { ...c.attendance, [selectedDate]: currDay },
+        logs: [{ id: `tpl${Date.now()}`, action: `Template ${mode}`, target: `${c.staff.length} Staff`, actor: actorTag, date: formatDateDisplay(selectedDate), time: now, note: `${activeTemplate?.name || 'Default'} applied` }, ...(c.logs || [])]
+      };
+    });
+    showToast(`Applied ${mode === 'P' ? 'Auto Present' : 'Auto Absent'} to unmarked staff`);
+  };
+
+  const toggleStaffGeo = (staffId) => {
+    if (!canManage) return;
+    const st = staffList.find((x) => x.id === staffId);
+    const nextVal = !st?.geoEnabled;
+    updateActiveCompany((c) => ({
+      ...c,
+      staff: c.staff.map((s) => (s.id === staffId ? { ...s, geoEnabled: nextVal } : s)),
+      logs: [{ id: `geo_t${Date.now()}`, action: 'Toggled Geo-Hazri', target: st?.name || staffId, actor: actorTag, date: formatDateDisplay(selectedDate), time: getNowTime(), note: `Geo enabled: ${nextVal ? 'ON' : 'OFF'}` }, ...(c.logs || [])]
+    }));
+  };
+
+  const toggleStaffSelfie = (staffId) => {
+    if (!canManage) return;
+    const st = staffList.find((x) => x.id === staffId);
+    const nextVal = !st?.selfieRequired;
+    updateActiveCompany((c) => ({
+      ...c,
+      staff: c.staff.map((s) => (s.id === staffId ? { ...s, selfieRequired: nextVal } : s)),
+      logs: [{ id: `slf_t${Date.now()}`, action: 'Toggled Selfie Req', target: st?.name || staffId, actor: actorTag, date: formatDateDisplay(selectedDate), time: getNowTime(), note: `Selfie required: ${nextVal ? 'ON' : 'OFF'}` }, ...(c.logs || [])]
+    }));
+  };
+
+  const openAddStaffModal = () => {
+    const defaultTpl = activeTemplate || templatesList[0];
+    setNewStaff({
+      name: '',
+      phone: '',
+      role: 'Operator',
+      dept: 'Production',
+      salaryType: 'salary',
+      salary: '',
+      templateId: defaultTpl?.id || '',
+      shiftStart: defaultTpl?.shiftStart || '09:00',
+      shiftEnd: defaultTpl?.shiftEnd || '18:00',
+      geoEnabled: defaultTpl?.locationBased ?? true,
+      selfieRequired: defaultTpl?.selfieBased ?? false,
+      trackInOut: defaultTpl?.trackInOut ?? true
+    });
+    setShowAddStaff(true);
+  };
+
+  const handleSelectStaffTemplate = (tplId) => {
+    if (!tplId) {
+      setNewStaff((prev) => ({ ...prev, templateId: '' }));
+      return;
+    }
+    const tpl = templatesList.find((x) => x.id === tplId);
+    if (!tpl) return;
+    setNewStaff((prev) => ({
+      ...prev,
+      templateId: tpl.id,
+      shiftStart: tpl.shiftStart || prev.shiftStart,
+      shiftEnd: tpl.shiftEnd || prev.shiftEnd,
+      geoEnabled: Boolean(tpl.locationBased),
+      selfieRequired: Boolean(tpl.selfieBased),
+      trackInOut: Boolean(tpl.trackInOut)
+    }));
+    showToast(`Applied template: ${tpl.name}`);
+  };
+
+  const handleAddStaff = (e) => {
+    e.preventDefault();
+    if (!canManage || !newStaff.name.trim() || !newStaff.salary) return;
+    const dutyHrs = calculateDutyHours(newStaff.shiftStart, newStaff.shiftEnd);
+    const appliedTpl = templatesList.find((x) => x.id === newStaff.templateId);
+    const newId = `s${Date.now()}`;
+    const s = {
+      id: newId,
+      name: newStaff.name.trim(),
+      phone: newStaff.phone.trim() || '9800000000',
+      role: newStaff.role.trim() || 'Operator',
+      dept: newStaff.dept || 'Production',
+      salaryType: newStaff.salaryType || 'salary',
+      salary: Number(newStaff.salary) || 0,
+      shiftStart: newStaff.shiftStart || '09:00',
+      shiftEnd: newStaff.shiftEnd || '18:00',
+      templateId: newStaff.templateId || '',
+      geoEnabled: Boolean(newStaff.geoEnabled),
+      selfieRequired: Boolean(newStaff.selfieRequired),
+      trackInOut: Boolean(newStaff.trackInOut),
+      advances: []
+    };
+    const now = getNowTime();
+    updateActiveCompany((c) => {
+      const currDay = { ...(c.attendance[selectedDate] || {}) };
+      if (appliedTpl?.autoPresent) {
+        currDay[newId] = { status: 'P', ot: 0, fine: 0, note: `Auto Present via template "${appliedTpl.name}"`, entryTime: s.trackInOut ? now : '', exitTime: '', selfieUrl: '', by: `Template (${actorTag})`, time: now };
+      }
+      return {
+        ...c,
+        staff: [s, ...c.staff],
+        attendance: { ...c.attendance, [selectedDate]: currDay },
+        logs: [{ id: `st_add${Date.now()}`, action: 'Added Staff', target: s.name, actor: actorTag, date: formatDateDisplay(selectedDate), time: now, note: `${s.salaryType} ₹${s.salary} • ${s.shiftStart}–${s.shiftEnd} (${dutyHrs}h)` }, ...(c.logs || [])]
+      };
+    });
+    setShowAddStaff(false);
+    showToast(`${s.name} added (${dutyHrs} hrs shift)`);
+  };
+
+  const handleAddAdvance = (e) => {
+    e.preventDefault();
+    if (!canManage || !selectedStaffId || !newAdvance.amount) return;
+    const st = staffList.find((s) => s.id === selectedStaffId);
+    const adv = { id: `adv${Date.now()}`, date: selectedDate, amount: Number(newAdvance.amount) || 0, note: newAdvance.note.trim() || 'Advance', addedBy: actorTag };
+    updateActiveCompany((c) => ({
+      ...c,
+      staff: c.staff.map((s) => (s.id === selectedStaffId ? { ...s, advances: [adv, ...(s.advances || [])] } : s)),
+      logs: [{ id: `adv_l${Date.now()}`, action: 'Added Advance', target: st?.name || 'Staff', actor: actorTag, date: formatDateDisplay(selectedDate), time: getNowTime(), note: `₹${adv.amount} • ${adv.note}` }, ...(c.logs || [])]
+    }));
+    setNewAdvance({ amount: '', note: '' });
+    setShowAddAdvance(false);
+    showToast(`₹${adv.amount} advance saved`);
+  };
+
+  const handleAddAdmin = (e) => {
+    e.preventDefault();
+    if (!canManage || !newAdmin.name.trim()) return;
+    const ad = { id: `ad${Date.now()}`, name: newAdmin.name.trim(), phone: newAdmin.phone.trim() || '9800000000', role: newAdmin.role };
+    updateActiveCompany((c) => ({
+      ...c,
+      admins: [...c.admins, ad],
+      logs: [{ id: `ad_l${Date.now()}`, action: `Added ${ad.role}`, target: ad.name, actor: actorTag, date: formatDateDisplay(selectedDate), time: getNowTime(), note: ad.phone }, ...(c.logs || [])]
+    }));
+    setNewAdmin({ name: '', phone: '', role: 'Moderator' });
+    setShowAddAdmin(false);
+  };
+
+  const removeAdmin = (ad) => {
+    if (!canManage || adminsList.length <= 1) return;
+    updateActiveCompany((c) => ({
+      ...c,
+      admins: c.admins.filter((a) => a.id !== ad.id),
+      logs: [{ id: `ad_r${Date.now()}`, action: 'Removed Moderator', target: ad.name, actor: actorTag, date: formatDateDisplay(selectedDate), time: getNowTime(), note: `Was ${ad.role}` }, ...(c.logs || [])]
+    }));
+  };
+
+  const handleCreateCompany = (e) => {
+    e.preventDefault();
+    if (!newComp.name.trim()) return;
+    const comp = sanitizeCompany({
+      id: `comp${Date.now()}`,
+      name: newComp.name.trim(),
+      location: newComp.location.trim() || 'Main Plant',
+      geoFence: { lat: 28.9942, lng: 77.1276, radiusMeters: 150, insideSite: false },
+      templates: DEFAULT_NAMED_TEMPLATES,
+      activeTemplateId: DEFAULT_NAMED_TEMPLATES[0].id,
+      roleForUser: 'Admin',
+      shifts: newComp.shifts || 'Day / Night',
+      staff: [],
+      attendance: {},
+      admins: [{ id: `ad${Date.now()}`, name: userProfile.name || 'PK', phone: userProfile.phone || '', role: 'Admin' }],
+      approvals: [],
+      logs: [{ id: `l${Date.now()}`, action: 'Created Company', target: newComp.name.trim(), actor: userProfile.name || 'PK', date: formatDateDisplay(getTodayISO()), time: getNowTime(), note: newComp.location || 'Main Plant' }]
+    });
+    setCompanies((prev) => [...prev, comp]);
+    setActiveCompanyId(comp.id);
+    setSelectedStaffId(null);
+    setNewComp({ name: '', location: '', shifts: 'Day / Night' });
+    setShowCreateComp(false);
+    setOnboardingStep('app');
+    setScreen('home');
+    showToast(`${comp.name} created`);
+  };
+
+  const handleApproval = (ap, status) => {
+    if (!canManage) return;
+    updateActiveCompany((c) => ({
+      ...c,
+      approvals: c.approvals.map((a) => (a.id === ap.id ? { ...a, status } : a)),
+      logs: [{ id: `ap_l${Date.now()}`, action: `${status} Request`, target: ap.staffName, actor: actorTag, date: formatDateDisplay(selectedDate), time: getNowTime(), note: `${ap.type}: ${ap.amount}` }, ...(c.logs || [])]
+    }));
+  };
+
+  const profileStaff = isStaffRole ? currentSelfStaff : staffList.find((s) => s.id === selectedStaffId) || null;
+
+  const profileStats = useMemo(() => {
+    if (!profileStaff) return null;
+    let P = 0, A = 0, D = 0, H = 0, ot = 0, fine = 0;
+    const dates = Array.from(new Set([...Object.keys(attendanceMap), selectedDate])).sort((a, b) => (profileSortAsc ? a.localeCompare(b) : b.localeCompare(a)));
+    const history = dates.map((dt) => {
+      const rawRec = attendanceMap[dt]?.[profileStaff.id] || {};
+      const rec = isStaffRole ? sanitizeAttendanceForStaff(rawRec) : rawRec;
+      if (rec.status === 'P') P += 1;
+      if (rec.status === 'A') A += 1;
+      if (rec.status === 'D') D += 1;
+      if (rec.status === 'H') H += 1;
+      ot += Number(rec.ot) || 0;
+      fine += Number(rec.fine) || 0;
+      return { date: dt, ...rec };
+    });
+    const advances = profileStaff.advances || [];
+    const totalAdvance = advances.reduce((acc, a) => acc + (Number(a?.amount) || 0), 0);
+    const rate = Number(profileStaff.salary) || 0;
+    const shiftHrs = calculateDutyHours(profileStaff.shiftStart, profileStaff.shiftEnd) || 8;
+    let earned = 0, otPay = 0;
+    if (profileStaff.salaryType === 'daily') {
+      earned = Math.round((P + D * 2 + H * 0.5) * rate);
+      otPay = Math.round(ot * (rate / shiftHrs));
+    } else {
+      const perDay = Math.round(rate / 30);
+      earned = Math.round((P + D * 2 + H * 0.5) * perDay);
+      otPay = Math.round(ot * Math.round(perDay / Math.max(1, shiftHrs)));
+    }
+    const netPay = Math.max(0, earned + otPay - fine - totalAdvance);
+    return { P, A, D, H, ot, fine, totalAdvance, history, earned, otPay, netPay, shiftHrs };
+  }, [profileStaff, attendanceMap, selectedDate, profileSortAsc, isStaffRole]);
+
+  const appBg = isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-200 text-slate-900';
+  const shellBg = isDark ? 'bg-slate-950' : 'bg-slate-50';
+  const cardCls = isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
+  const muted = isDark ? 'text-slate-400' : 'text-slate-500';
+  const inputCls = isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900';
+
+  const copyDiscord = () => {
+    try {
+      navigator.clipboard?.writeText(DISCORD_URL);
+    } catch {
+      // safe no-op
+    }
+    setCopiedDiscord(true);
+    showToast(t.discordCopied);
+    setTimeout(() => setCopiedDiscord(false), 1800);
+  };
+
+  // --- Onboarding Screen ---
+  if (onboardingStep !== 'app') {
+    return (
+      <div dir={langMeta.rtl ? 'rtl' : 'ltr'} className={`min-h-screen w-full ${appBg} flex justify-center`}>
+        <div className={`w-full max-w-md min-h-screen ${shellBg} shadow-2xl flex flex-col justify-between p-6`}>
+          <div>
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white font-bold flex items-center justify-center">FH</div>
+                <div>
+                  <h1 className="font-extrabold text-lg">{t.appName}</h1>
+                  <p className={`text-[11px] ${muted}`}>{t.tagline}</p>
+                </div>
+              </div>
+              <button onClick={() => setThemeMode((prev) => (prev === 'day' ? 'night' : prev === 'night' ? 'system' : 'day'))} className={`p-2 rounded-xl border ${cardCls}`} aria-label="Toggle theme">
+                {themeMode === 'day' && <Sun className="w-4 h-4 text-amber-500" />}
+                {themeMode === 'night' && <Moon className="w-4 h-4 text-indigo-300" />}
+                {themeMode === 'system' && <Monitor className="w-4 h-4 text-blue-500" />}
+              </button>
+            </div>
+
+            {toast && <div className="mb-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold text-center">{toast}</div>}
+
+            {onboardingStep === 'auth' && (
+              <div className={`p-5 rounded-3xl border space-y-4 ${cardCls}`}>
+                <div className={`grid grid-cols-2 p-1 rounded-xl ${isDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                  <button type="button" onClick={() => { setAuthMode('login'); setAuthError(''); }} className={`py-2 rounded-lg text-xs font-bold ${authMode === 'login' ? 'bg-blue-600 text-white' : muted}`}>
+                    {t.loginTab}
+                  </button>
+                  <button type="button" onClick={() => { setAuthMode('register'); setAuthError(''); }} className={`py-2 rounded-lg text-xs font-bold ${authMode === 'register' ? 'bg-blue-600 text-white' : muted}`}>
+                    {t.createAccount}
+                  </button>
+                </div>
+
+                {authError && <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-400 text-xs font-semibold">{authError}</div>}
+
+                <form onSubmit={authMode === 'register' ? handleRegisterAccount : handleLoginAccount} className="space-y-3">
+                  {authMode === 'register' && (
+                    <input required placeholder={t.fullName} value={authForm.name} onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${inputCls}`} />
+                  )}
+                  <div className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border ${inputCls}`}>
+                    <Phone className="w-4 h-4 text-blue-500 shrink-0" />
+                    <span className="text-xs font-bold">+91</span>
+                    <input required type="tel" maxLength={10} placeholder={t.mobileNo} value={authForm.mobile} onChange={(e) => setAuthForm({ ...authForm, mobile: e.target.value.replace(/\D/g, '') })} className="w-full bg-transparent text-sm outline-none" />
+                  </div>
+                  {authMode === 'register' && (
+                    <div className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border ${inputCls}`}>
+                      <Mail className="w-4 h-4 text-slate-400 shrink-0" />
+                      <input type="email" placeholder={t.emailOptional} value={authForm.email} onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })} className="w-full bg-transparent text-sm outline-none" />
+                    </div>
+                  )}
+                  <div className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border ${inputCls}`}>
+                    <KeyRound className="w-4 h-4 text-blue-500 shrink-0" />
+                    <input required type={showPassword ? 'text' : 'password'} placeholder={t.password} value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} className="w-full bg-transparent text-sm outline-none" />
+                    <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label="Toggle password">
+                      {showPassword ? <EyeOff className="w-4 h-4 text-slate-400" /> : <Eye className="w-4 h-4 text-slate-400" />}
+                    </button>
+                  </div>
+                  {authMode === 'register' && (
+                    <div className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border ${inputCls}`}>
+                      <KeyRound className="w-4 h-4 text-indigo-500 shrink-0" />
+                      <input required type={showPassword ? 'text' : 'password'} placeholder={t.confirmPassword} value={authForm.confirmPassword} onChange={(e) => setAuthForm({ ...authForm, confirmPassword: e.target.value })} className="w-full bg-transparent text-sm outline-none" />
+                    </div>
+                  )}
+                  <button type="submit" className="w-full py-3 rounded-xl bg-blue-600 text-white text-sm font-semibold">
+                    {authMode === 'register' ? t.createAndContinue : t.loginBtn}
+                  </button>
+                </form>
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <button type="button" onClick={() => setShowFirebaseConfig((v) => !v)} className="w-full flex items-center justify-between text-[11px] font-semibold text-blue-500">
+                    <span className="flex items-center gap-1.5"><Database className="w-3.5 h-3.5 text-emerald-500" />{t.firebaseSyncToggle}</span>
+                    <span>{firebaseConfig.projectId ? 'Configured' : 'Fallback'}</span>
+                  </button>
+                  {showFirebaseConfig && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <input placeholder="projectId" value={firebaseConfig.projectId} onChange={(e) => setFirebaseConfig({ ...firebaseConfig, projectId: e.target.value })} className={`px-2.5 py-1.5 rounded-lg border text-[11px] ${inputCls}`} />
+                      <input placeholder="apiKey" value={firebaseConfig.apiKey} onChange={(e) => setFirebaseConfig({ ...firebaseConfig, apiKey: e.target.value })} className={`px-2.5 py-1.5 rounded-lg border text-[11px] ${inputCls}`} />
+                    </div>
+                  )}
+                  <div className={`text-[10px] ${muted}`}>Demo login: 9811001100 / 123456</div>
+                </div>
+              </div>
+            )}
+
+            {onboardingStep === 'company' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-xl font-bold">{t.matchedCompanies}</h2>
+                    <p className={`text-xs ${muted}`}>{t.matchedSub} +91 {userProfile.phone}</p>
+                  </div>
+                  <button onClick={() => setOnboardingStep('auth')} className="text-xs text-blue-500 font-semibold">{t.loginTab}</button>
+                </div>
+                {safeCompanies.map((c) => (
+                  <button key={c.id} onClick={() => { setActiveCompanyId(c.id); setSelectedStaffId(null); setScreen('home'); setOnboardingStep('app'); showToast(`Opened ${c.name}`); }} className={`w-full p-4 rounded-2xl border text-left flex items-center justify-between hover:border-blue-500 ${cardCls}`}>
+                    <div className="flex items-center gap-3">
+                      <Building2 className="w-5 h-5 text-blue-500" />
+                      <div>
+                        <div className="font-bold text-sm">{c.name}</div>
+                        <div className={`text-[11px] ${muted}`}>{c.location}</div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                ))}
+                {!showCreateComp ? (
+                  <button onClick={() => setShowCreateComp(true)} className="w-full py-3 rounded-2xl border-2 border-dashed border-blue-500/60 text-blue-500 text-sm font-semibold">+ {t.createCompany}</button>
+                ) : (
+                  <form onSubmit={handleCreateCompany} className={`p-4 rounded-2xl border space-y-2.5 ${cardCls}`}>
+                    <input required placeholder={t.companyName} value={newComp.name} onChange={(e) => setNewComp({ ...newComp, name: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-sm ${inputCls}`} />
+                    <input placeholder={t.location} value={newComp.location} onChange={(e) => setNewComp({ ...newComp, location: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-sm ${inputCls}`} />
+                    <button type="submit" className="w-full py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold">{t.createOpen}</button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+          <div className={`text-center text-[11px] pt-6 ${muted}`}>{t.builtBy} • discord.gg/gangotri-plant</div>
+        </div>
+      </div>
+    );
+  }
+
+  const drawerItems = [
+    { id: 'home', label: t.home, icon: Home },
+    { id: 'attendance', label: t.dailyHazri, icon: Calendar },
+    ...(isStaffRole ? [{ id: 'self', label: t.myAttendance, icon: Users }] : [{ id: 'staff', label: t.staffList, icon: Users }]),
+    { id: 'locations', label: t.locations, icon: MapPin },
+    ...(canManage
+      ? [
+          { id: 'reports', label: t.reports, icon: FileText },
+          { id: 'work', label: t.manageWork, icon: Briefcase },
+          { id: 'broadcast', label: t.broadcast, icon: Megaphone },
+          { id: 'approvals', label: t.myApprovals, icon: CheckSquare },
+          { id: 'admins', label: t.adminsMods, icon: Shield },
+          { id: 'logs', label: t.auditLogs, icon: History }
+        ]
+      : []),
+    { id: 'settings', label: t.settings, icon: Settings },
+    ...(isDevRole ? [{ id: 'dev', label: t.devConsole, icon: Terminal }] : [])
+  ];
+
+  const homeTiles = isStaffRole
+    ? [
+        { id: 'self', label: t.myAttendance, sub: 'Selfie, P/H/D/A & In/Out', icon: Calendar, color: 'bg-emerald-500' },
+        { id: 'locations', label: t.locations, sub: geoFence.insideSite ? t.insideSite : t.outsideSite, icon: MapPin, color: 'bg-blue-500' },
+        { id: 'settings', label: t.settings, sub: `${t.language} & Theme`, icon: Settings, color: 'bg-slate-600' }
+      ]
+    : [
+        { id: 'staff', label: t.staffList, sub: `${staffList.length} Members`, icon: Users, color: 'bg-blue-500' },
+        { id: 'attendance', label: t.attendance, sub: 'Selfie & P/H/D/A', icon: Calendar, color: 'bg-emerald-500' },
+        { id: 'locations', label: t.locations, sub: `${geoFence.radiusMeters}m`, icon: MapPin, color: 'bg-orange-500' },
+        { id: 'reports', label: t.reports, sub: 'Export', icon: FileText, color: 'bg-indigo-500' },
+        { id: 'work', label: t.manageWork, sub: 'Shifts', icon: Briefcase, color: 'bg-teal-500' },
+        { id: 'broadcast', label: t.broadcast, sub: 'Alerts', icon: Megaphone, color: 'bg-pink-500' },
+        { id: 'approvals', label: t.myApprovals, sub: `${approvalsList.filter((a) => a.status === 'Pending').length} Pending`, icon: CheckSquare, color: 'bg-amber-500' },
+        { id: 'admins', label: t.adminsMods, sub: `${adminsList.length} Active`, icon: Shield, color: 'bg-purple-600' }
+      ];
+
+  const filteredLogs = !canManage
+    ? []
+    : logsList.filter((l) => {
+        if (logFilter === 'ALL') return true;
+        return l.action?.includes(logFilter) || l.actor?.includes(logFilter);
+      });
+
+  const draftDutyHours = calculateDutyHours(newStaff.shiftStart, newStaff.shiftEnd);
+  const tplDraftHours = calculateDutyHours(tplDraft.shiftStart, tplDraft.shiftEnd);
+
+  return (
+    <div dir={langMeta.rtl ? 'rtl' : 'ltr'} className={`min-h-screen w-full ${appBg} flex justify-center`}>
+      <div className={`w-full max-w-md min-h-screen ${shellBg} shadow-2xl flex flex-col relative overflow-x-hidden`}>
+        {toast && <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-semibold shadow-lg">{toast}</div>}
+
+        {drawerOpen && (
+          <div className="fixed inset-0 z-50 flex">
+            <div className="fixed inset-0 bg-black/50" onClick={() => setDrawerOpen(false)} />
+            <aside className={`relative w-72 max-w-[82vw] h-full flex flex-col z-10 ${isDark ? 'bg-slate-900' : 'bg-white'}`}>
+              <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                <div>
+                  <div className="font-extrabold text-sm">{activeCompany.name}</div>
+                  <div className={`text-[10px] ${muted}`}>Role: {accessRole.toUpperCase()}</div>
+                </div>
+                <button onClick={() => setDrawerOpen(false)} aria-label="Close drawer"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+                {drawerItems.map((it) => {
+                  const Icon = it.icon;
+                  return (
+                    <button key={it.id} onClick={() => { setScreen(it.id); setDrawerOpen(false); }} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${screen === it.id ? 'bg-blue-600 text-white' : isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+                      <Icon className="w-4 h-4" /> {it.label}
+                    </button>
+                  );
+                })}
+                <button onClick={() => { setDrawerOpen(false); setOnboardingStep('company'); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-amber-500 mt-2 border-t border-slate-200 dark:border-slate-800">
+                  <LogOut className="w-4 h-4" /> {t.switchCompany}
+                </button>
+              </div>
+              <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="text-xs font-bold">{t.builtBy}</div>
+                <button onClick={copyDiscord} className={`w-full px-3 py-2 rounded-xl border text-[11px] font-semibold flex items-center justify-between ${cardCls}`}>
+                  <span className="truncate flex items-center gap-1"><ExternalLink className="w-3.5 h-3.5" /> discord.gg/gangotri-plant</span>
+                  {copiedDiscord ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        <header className={`sticky top-0 z-30 px-3 py-3 border-b flex items-center justify-between ${isDark ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'}`}>
+          <div className="flex items-center gap-2 min-w-0">
+            {screen === 'profile' ? (
+              <button onClick={() => setScreen('staff')} className="p-2 rounded-xl" aria-label="Back"><ArrowLeft className="w-5 h-5" /></button>
+            ) : (
+              <button onClick={() => setDrawerOpen(true)} className="p-2 rounded-xl" aria-label="Open menu"><Menu className="w-5 h-5" /></button>
+            )}
+            <div className="min-w-0">
+              <h1 className="text-sm font-extrabold truncate">{activeCompany.name}</h1>
+              <p className={`text-[10px] truncate ${muted}`}>{accessRole.toUpperCase()} • {isStaffRole ? currentSelfStaff?.name : activeActor}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {canManage && (
+              <button onClick={() => setScreen('logs')} className={`p-2 rounded-xl border ${cardCls}`} aria-label="Logs">
+                <History className="w-4 h-4 text-blue-500" />
+              </button>
+            )}
+            <button onClick={() => setThemeMode((prev) => (prev === 'day' ? 'night' : prev === 'night' ? 'system' : 'day'))} className={`p-2 rounded-xl border ${cardCls}`} aria-label="Theme">
+              {themeMode === 'day' && <Sun className="w-4 h-4 text-amber-500" />}
+              {themeMode === 'night' && <Moon className="w-4 h-4 text-indigo-300" />}
+              {themeMode === 'system' && <Monitor className="w-4 h-4 text-blue-500" />}
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-y-auto px-4 py-4 pb-24 space-y-4">
+          <div className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 ${cardCls}`}>
+            <span className={`text-[10px] font-bold uppercase ${muted}`}>{t.testRole}:</span>
+            <div className="flex gap-1 flex-wrap">
+              {['developer', 'admin', 'moderator', 'staff'].map((r) => (
+                <button
+                  key={r}
+                  onClick={() => {
+                    setAccessRole(r);
+                    if (r === 'staff') setScreen('self');
+                    else if (screen === 'self' || screen === 'logs') setScreen('home');
+                    showToast(`Role: ${r.toUpperCase()}`);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold capitalize ${accessRole === r ? 'bg-blue-600 text-white' : isDark ? 'bg-slate-800' : 'bg-slate-100'}`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {screen === 'home' && (
+            <>
+              <div className="rounded-2xl p-4 bg-gradient-to-br from-blue-600 to-indigo-800 text-white">
+                <div className="flex justify-between items-center mb-2">
+                  <div>
+                    <p className="text-[10px] text-blue-100">{formatDateDisplay(selectedDate)} • {activeTemplate?.name || 'Default'}</p>
+                    <h2 className="text-base font-bold">{isStaffRole ? t.mySummaryTitle : t.summaryTitle}</h2>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-white/20">{geoFence.insideSite ? t.insideSite : t.outsideSite}</span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5 text-center">
+                  <div className="rounded-xl bg-white/15 py-2"><div className="font-bold">{todaySummary.P}</div><div className="text-[9px]">P</div></div>
+                  <div className="rounded-xl bg-white/15 py-2"><div className="font-bold">{todaySummary.A}</div><div className="text-[9px]">A</div></div>
+                  <div className="rounded-xl bg-white/15 py-2"><div className="font-bold">{todaySummary.D}</div><div className="text-[9px]">D</div></div>
+                  <div className="rounded-xl bg-white/15 py-2"><div className="font-bold">{todaySummary.H}</div><div className="text-[9px]">H</div></div>
+                  <div className="rounded-xl bg-white/15 py-2"><div className="font-bold">{todaySummary.ot}h</div><div className="text-[9px]">OT</div></div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {homeTiles.map((tile) => {
+                  const Icon = tile.icon;
+                  return (
+                    <button key={tile.id} onClick={() => setScreen(tile.id)} className={`p-3.5 rounded-2xl border text-left ${cardCls}`}>
+                      <div className={`w-9 h-9 rounded-xl ${tile.color} text-white flex items-center justify-center mb-2`}><Icon className="w-4 h-4" /></div>
+                      <div className="font-bold text-sm">{tile.label}</div>
+                      <div className={`text-[11px] truncate ${muted}`}>{tile.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {screen === 'attendance' && canManage && (
+            <>
+              <div className={`p-3 rounded-2xl border flex items-center justify-between ${cardCls}`}>
+                <button onClick={() => setSelectedDate(shiftDate(selectedDate, -1))} className="p-2 rounded-xl bg-slate-500/10" aria-label="Previous day"><ArrowLeft className="w-4 h-4" /></button>
+                <div className="font-bold text-sm">{formatDateDisplay(selectedDate)}</div>
+                <button onClick={() => setSelectedDate(shiftDate(selectedDate, 1))} className="p-2 rounded-xl bg-slate-500/10" aria-label="Next day"><ChevronRight className="w-4 h-4" /></button>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => applyTemplateToDate('P')} className="flex-1 py-2 rounded-xl bg-emerald-600/15 text-emerald-500 border border-emerald-500/30 text-[11px] font-bold">{t.autoPresent}</button>
+                <button onClick={() => applyTemplateToDate('A')} className="flex-1 py-2 rounded-xl bg-rose-600/15 text-rose-500 border border-rose-500/30 text-[11px] font-bold">{t.autoAbsent}</button>
+              </div>
+              <div className="space-y-2.5">
+                {staffList.map((st) => {
+                  const rec = dayRecords[st.id] || {};
+                  const shiftHrs = calculateDutyHours(st.shiftStart, st.shiftEnd);
+                  const needsSelfie = isSelfieRequiredForStaff(st);
+                  return (
+                    <div key={st.id} className={`p-3 rounded-2xl border ${cardCls}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <button onClick={() => openAttDetail(st, selectedDate)} className="text-left min-w-0 flex-1">
+                          <div className="font-semibold text-sm truncate flex items-center gap-1.5">
+                            <span>{st.name}</span>
+                            {needsSelfie && <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-400 text-[9px] font-bold">Selfie</span>}
+                          </div>
+                          <div className={`text-[10px] ${muted}`}>{st.shiftStart}–{st.shiftEnd} ({shiftHrs}h) • In: {rec.entryTime || '—'} • Out: {rec.exitTime || '—'}</div>
+                        </button>
+                        <div className="flex gap-1 items-center">
+                          {rec.selfieUrl && <img src={rec.selfieUrl} alt="Selfie" className="w-8 h-8 rounded-lg object-cover border border-emerald-500" />}
+                          {['P', 'H', 'D', 'A'].map((code) => (
+                            <button key={code} onClick={() => markAttendanceStatus(st, code, selectedDate)} className={`w-8 h-8 rounded-lg text-xs font-bold border ${rec.status === code ? `${STATUS_META[code].bg} text-white ${STATUS_META[code].border}` : inputCls}`}>
+                              {code}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap gap-1.5">
+                        <button onClick={() => openSelfieModal(st, rec.status || 'P', selectedDate)} className={`px-2 py-1 rounded-lg text-[10px] font-semibold border flex items-center gap-1 ${inputCls}`}>
+                          <Camera className="w-3 h-3 text-indigo-500" /> {rec.selfieUrl ? 'Selfie ✓' : 'Selfie'}
+                        </button>
+                        <button onClick={() => openAttDetail(st, selectedDate)} className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${inputCls}`}>+ OT {rec.ot ? `(${rec.ot}h)` : ''}</button>
+                        <button onClick={() => openAttDetail(st, selectedDate)} className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${inputCls}`}>+ Fine {rec.fine ? `(₹${rec.fine})` : ''}</button>
+                        <button onClick={() => openAttDetail(st, selectedDate)} className={`px-2 py-1 rounded-lg text-[10px] font-semibold border flex items-center gap-1 ${inputCls}`}><MessageSquare className="w-3 h-3" /> {rec.note ? 'Note' : '+ Note'}</button>
+                      </div>
+                      {(rec.note || rec.by) && (
+                        <div className={`mt-1.5 flex justify-between text-[10px] ${muted}`}>
+                          <span className="italic">{rec.note}</span>
+                          {rec.by && <span className="text-blue-500 font-semibold">{t.markedBy}: {rec.by}</span>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {screen === 'staff' && canManage && (
+            <>
+              <div className="flex gap-2">
+                <div className={`flex-1 flex items-center gap-2 px-3 py-2 rounded-xl border ${cardCls}`}>
+                  <Search className={`w-4 h-4 ${muted}`} />
+                  <input placeholder="Search staff..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full bg-transparent text-sm outline-none" />
+                </div>
+                <button onClick={openAddStaffModal} className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center gap-1"><Plus className="w-4 h-4" /> Add</button>
+              </div>
+              {staffList.filter((s) => s.name.toLowerCase().includes(searchQuery.toLowerCase())).map((s) => {
+                const hrs = calculateDutyHours(s.shiftStart, s.shiftEnd);
+                const tpl = templatesList.find((tp) => tp.id === s.templateId);
+                return (
+                  <div key={s.id} className={`p-3.5 rounded-2xl border flex justify-between items-center gap-2 ${cardCls}`}>
+                    <button onClick={() => { setSelectedStaffId(s.id); setProfileTab('attendance'); setScreen('profile'); }} className="text-left min-w-0 flex-1">
+                      <div className="font-semibold text-sm">{s.name}</div>
+                      <div className={`text-[11px] ${muted}`}>{s.role} • ₹{s.salary.toLocaleString('en-IN')} • {s.shiftStart}–{s.shiftEnd} ({hrs}h)</div>
+                      {tpl && <div className="text-[10px] text-indigo-500 font-semibold mt-0.5">{tpl.name}</div>}
+                    </button>
+                    <button onClick={() => toggleStaffSelfie(s.id)} className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold border ${s.selfieRequired ? 'bg-indigo-600 text-white border-indigo-600' : inputCls}`}>
+                      Selfie {s.selfieRequired ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {(screen === 'profile' || screen === 'self') && profileStaff && profileStats && (
+            <>
+              {isStaffRole && (
+                <div className={`p-3 rounded-2xl border flex items-center justify-between ${cardCls}`}>
+                  <span className="text-xs font-semibold">Staff:</span>
+                  <select value={selfStaffId} onChange={(e) => setSelfStaffId(e.target.value)} className={`px-2 py-1 rounded-lg border text-xs ${inputCls}`}>
+                    {staffList.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+              )}
+              <div className={`p-4 rounded-2xl border flex items-center justify-between gap-2 ${cardCls}`}>
+                <div>
+                  <div className="font-bold text-base">{profileStaff.name}</div>
+                  <div className={`text-xs ${muted}`}>{profileStaff.role} • {profileStaff.shiftStart}–{profileStaff.shiftEnd} ({profileStats.shiftHrs}h)</div>
+                </div>
+                {isStaffRole && (
+                  <button onClick={() => openSelfieModal(profileStaff, 'P', selectedDate)} className="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold flex items-center gap-1">
+                    <Camera className="w-3.5 h-3.5" /> {t.captureSelfie}
+                  </button>
+                )}
+              </div>
+              <div className={`grid grid-cols-3 p-1 rounded-xl border ${cardCls}`}>
+                {['attendance', 'salary', 'loan'].map((tab) => (
+                  <button key={tab} onClick={() => setProfileTab(tab)} className={`py-2 rounded-lg text-xs font-semibold capitalize ${profileTab === tab ? 'bg-blue-600 text-white' : muted}`}>
+                    {tab === 'salary' ? t.salarySlip : tab === 'loan' ? `${t.advance} / ${t.loan}` : t.attendance}
+                  </button>
+                ))}
+              </div>
+              {profileTab === 'attendance' && (
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center">
+                    <span className={`text-xs font-bold ${muted}`}>History</span>
+                    <button onClick={() => setProfileSortAsc((v) => !v)} className={`px-2.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 ${cardCls}`}>
+                      <ArrowUpDown className="w-3 h-3" /> {profileSortAsc ? 'Old → New' : 'New → Old'}
+                    </button>
+                  </div>
+                  {profileStats.history.map((h) => (
+                    <div key={h.date} className={`p-3 rounded-2xl border ${cardCls}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {h.selfieUrl && <img src={h.selfieUrl} alt="Selfie" className="w-9 h-9 rounded-lg object-cover border border-indigo-500" />}
+                          <div>
+                            <div className="text-xs font-bold">{formatDateDisplay(h.date)}</div>
+                            <div className={`text-[10px] ${muted}`}>In: {h.entryTime || '—'} • Out: {h.exitTime || '—'}</div>
+                          </div>
+                        </div>
+                        <div className="flex gap-1">
+                          {['P', 'H', 'D', 'A'].map((code) => (
+                            <button key={code} disabled={!canManage} onClick={() => markAttendanceStatus(profileStaff, code, h.date)} className={`w-8 h-8 rounded-lg text-xs font-bold border ${h.status === code ? `${STATUS_META[code].bg} text-white ${STATUS_META[code].border}` : inputCls}`}>
+                              {code}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {canManage && (
+                        <div className="mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-800 flex gap-1.5">
+                          <button onClick={() => openSelfieModal(profileStaff, h.status || 'P', h.date)} className={`px-2 py-1 rounded-lg text-[10px] font-semibold border flex items-center gap-1 ${inputCls}`}><Camera className="w-3 h-3" /> Selfie</button>
+                          <button onClick={() => openAttDetail(profileStaff, h.date)} className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${inputCls}`}>+ OT</button>
+                          <button onClick={() => openAttDetail(profileStaff, h.date)} className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${inputCls}`}>+ Fine</button>
+                          <button onClick={() => openAttDetail(profileStaff, h.date)} className={`px-2 py-1 rounded-lg text-[10px] font-semibold border flex items-center gap-1 ${inputCls}`}><Edit2 className="w-3 h-3" /> Note</button>
+                        </div>
+                      )}
+                      {(h.note || (canManage && h.by)) && (
+                        <div className={`mt-1.5 flex justify-between text-[10px] ${muted}`}>
+                          <span className="italic">{h.note}</span>
+                          {canManage && h.by && <span className="text-blue-500 font-semibold">{t.markedBy}: {h.by}</span>}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {profileTab === 'salary' && (
+                <div className={`p-4 rounded-2xl border space-y-2 text-xs ${cardCls}`}>
+                  <div className="flex justify-between"><span className={muted}>Earned</span><span className="font-bold text-emerald-500">₹{profileStats.earned}</span></div>
+                  <div className="flex justify-between"><span className={muted}>OT</span><span className="font-bold text-blue-500">+₹{profileStats.otPay}</span></div>
+                  <div className="flex justify-between"><span className={muted}>Fine</span><span className="font-bold text-rose-500">-₹{profileStats.fine}</span></div>
+                  <div className="flex justify-between"><span className={muted}>{t.advance}</span><span className="font-bold text-amber-500">-₹{profileStats.totalAdvance}</span></div>
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between text-sm font-extrabold"><span>{t.netPayable}</span><span className="text-emerald-500">₹{profileStats.netPay.toLocaleString('en-IN')}</span></div>
+                </div>
+              )}
+              {profileTab === 'loan' && (
+                <div className="space-y-2.5">
+                  <div className={`p-4 rounded-2xl border flex justify-between items-center ${cardCls}`}>
+                    <div>
+                      <div className={`text-xs ${muted}`}>{t.advance}</div>
+                      <div className="text-xl font-extrabold text-amber-500">₹{profileStats.totalAdvance.toLocaleString('en-IN')}</div>
+                    </div>
+                    {canManage && <button onClick={() => { setSelectedStaffId(profileStaff.id); setShowAddAdvance(true); }} className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">+ {t.advance}</button>}
+                  </div>
+                  {(profileStaff.advances || []).map((a) => (
+                    <div key={a.id} className={`p-3 rounded-xl border ${cardCls}`}>
+                      <div className="flex justify-between text-sm font-bold"><span>₹{a.amount}</span><span className={`text-[10px] ${muted}`}>{formatDateDisplay(a.date)}</span></div>
+                      <div className={`text-[11px] ${muted}`}>{a.note}{canManage && a.addedBy ? ` • ${a.addedBy}` : ''}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {screen === 'locations' && (
+            <div className="space-y-3">
+              <div className={`p-4 rounded-2xl border space-y-3 ${cardCls}`}>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2"><Navigation className="w-5 h-5 text-blue-500" /><div className="font-bold text-sm">{t.locations}</div></div>
+                  <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${geoFence.insideSite ? 'bg-emerald-500/20 text-emerald-500' : 'bg-slate-500/20 text-slate-400'}`}>{geoFence.insideSite ? t.insideSite : t.outsideSite}</span>
+                </div>
+                {canManage && (
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <input type="number" step="0.0001" value={geoFence.lat} onChange={(e) => updateActiveCompany((c) => ({ ...c, geoFence: { ...c.geoFence, lat: Number(e.target.value) } }))} className={`px-2 py-1.5 rounded-lg border ${inputCls}`} />
+                    <input type="number" step="0.0001" value={geoFence.lng} onChange={(e) => updateActiveCompany((c) => ({ ...c, geoFence: { ...c.geoFence, lng: Number(e.target.value) } }))} className={`px-2 py-1.5 rounded-lg border ${inputCls}`} />
+                    <input type="number" value={geoFence.radiusMeters} onChange={(e) => updateActiveCompany((c) => ({ ...c, geoFence: { ...c.geoFence, radiusMeters: Number(e.target.value) || 100 } }))} className={`px-2 py-1.5 rounded-lg border ${inputCls}`} />
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={simulateGeoEnter} className="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold">{t.simulateEnter}</button>
+                  <button onClick={simulateGeoExit} className="py-2.5 rounded-xl bg-amber-600 text-white text-xs font-semibold">{t.simulateExit}</button>
+                </div>
+              </div>
+              {visibleStaffList.map((st) => {
+                const rec = dayRecords[st.id] || {};
+                return (
+                  <div key={st.id} className={`p-3 rounded-2xl border flex items-center justify-between ${cardCls}`}>
+                    <div>
+                      <div className="text-sm font-semibold">{st.name}</div>
+                      <div className={`text-[10px] ${muted}`}>In: {rec.entryTime || '—'} • Out: {rec.exitTime || '—'}</div>
+                    </div>
+                    <button disabled={!canManage} onClick={() => toggleStaffGeo(st.id)} className={`px-3 py-1.5 rounded-xl text-xs font-bold ${st.geoEnabled ? 'bg-blue-600 text-white' : inputCls}`}>{st.geoEnabled ? 'Geo ON' : 'Geo OFF'}</button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {screen === 'admins' && canManage && (
+            <div className="space-y-3">
+              <div className={`p-3.5 rounded-2xl border space-y-2 ${cardCls}`}>
+                <div className="text-xs font-bold">Active Actor</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {adminsList.map((a) => (
+                    <button key={a.id} onClick={() => { setActiveActor(a.name); showToast(`Actor: ${a.name}`); }} className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${activeActor === a.name ? 'bg-blue-600 text-white border-blue-600' : inputCls}`}>{a.name} ({a.role})</button>
+                  ))}
+                </div>
+              </div>
+              <button onClick={() => setShowAddAdmin(true)} className="w-full py-2.5 rounded-xl bg-purple-600 text-white text-xs font-semibold flex items-center justify-center gap-1"><UserPlus className="w-4 h-4" /> Add Admin / Moderator</button>
+              {adminsList.map((ad) => (
+                <div key={ad.id} className={`p-3.5 rounded-2xl border flex justify-between items-center ${cardCls}`}>
+                  <div><div className="font-semibold text-sm">{ad.name} <span className="text-[10px] text-purple-500">({ad.role})</span></div><div className={`text-[11px] ${muted}`}>{ad.phone}</div></div>
+                  {adminsList.length > 1 && <button onClick={() => removeAdmin(ad)} className="text-rose-500 p-1"><Trash2 className="w-4 h-4" /></button>}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {screen === 'logs' && canManage && (
+            <div className="space-y-3">
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {['ALL', 'SELFIE_ENTRY', 'GEO_ENTRY', 'GEO_EXIT', 'DEV OVERRIDE', 'Marked', 'Template'].map((f) => (
+                  <button key={f} onClick={() => setLogFilter(f)} className={`px-3 py-1 rounded-full text-[10px] font-bold shrink-0 border ${logFilter === f ? 'bg-blue-600 text-white border-blue-600' : cardCls}`}>{f}</button>
+                ))}
+              </div>
+              {filteredLogs.map((l) => (
+                <div key={l.id} className={`p-3 rounded-2xl border ${cardCls}`}>
+                  <div className="flex justify-between text-xs"><span className="font-bold text-blue-500">{l.action} → {l.target}</span><span className={`text-[10px] ${muted}`}>{l.time}</span></div>
+                  {l.note && <div className={`text-[11px] mt-1 ${muted}`}>{l.note}</div>}
+                  <div className="text-[10px] text-emerald-500 font-semibold mt-1">{t.markedBy}: {l.actor} • {l.date}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {screen === 'dev' && isDevRole && (
+            <div className="space-y-3">
+              <div className={`p-4 rounded-2xl border space-y-3 ${cardCls}`}>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2"><Terminal className="w-5 h-5 text-indigo-500" /><div className="font-bold text-sm">{t.devConsole}</div></div>
+                  <button onClick={() => setDevUnlocked((v) => !v)} className="px-2.5 py-1 rounded-lg bg-slate-500/15 text-[10px] font-bold flex items-center gap-1">{devUnlocked ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}{devUnlocked ? 'Unlocked' : 'Locked'}</button>
+                </div>
+                {!devUnlocked ? (
+                  <div className="flex gap-2">
+                    <input type="password" placeholder={`PIN (${DEV_PIN})`} value={devPinInput} onChange={(e) => setDevPinInput(e.target.value)} className={`flex-1 px-3 py-2 rounded-xl border text-xs ${inputCls}`} />
+                    <button onClick={() => { if (devPinInput === DEV_PIN) { setDevUnlocked(true); setDevPinInput(''); } else showToast('Wrong PIN'); }} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Unlock</button>
+                  </div>
+                ) : (
+                  <>
+                    <input value={devOverrideReason} onChange={(e) => setDevOverrideReason(e.target.value)} placeholder={t.overrideReason} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputCls}`} />
+                    <div className="grid grid-cols-2 gap-2">
+                      <button onClick={() => setJsonBackupText(JSON.stringify(companies, null, 2))} className="py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-1"><Download className="w-3.5 h-3.5" /> {t.exportJson}</button>
+                      <button onClick={() => { try { const parsed = JSON.parse(jsonBackupText); if (Array.isArray(parsed) && parsed.length > 0) { setCompanies(parsed.map((c, i) => sanitizeCompany(c, INITIAL_COMPANIES[i] || INITIAL_COMPANIES[0]))); showToast('Restored'); } } catch { showToast('Invalid JSON'); } }} className="py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1"><Upload className="w-3.5 h-3.5" /> {t.restoreJson}</button>
+                    </div>
+                    {jsonBackupText && <textarea rows="4" value={jsonBackupText} onChange={(e) => setJsonBackupText(e.target.value)} className={`w-full p-2 rounded-xl border text-[10px] font-mono ${inputCls}`} />}
+                  </>
+                )}
+              </div>
+              <div className={`p-4 rounded-2xl border space-y-2 ${cardCls}`}>
+                <div className="text-xs font-bold">{t.allUsersDirs}</div>
+                {safeCompanies.map((c) => (
+                  <div key={c.id} className="p-2.5 rounded-xl bg-slate-500/10 flex justify-between items-center text-xs">
+                    <div><div className="font-bold">{c.name}</div><div className={`text-[10px] ${muted}`}>{c.staff.length} Staff • {c.admins.length} Admins</div></div>
+                    <button onClick={() => { setActiveCompanyId(c.id); setScreen('home'); }} className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-semibold">{t.inspect}</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {screen === 'settings' && (
+            <div className="space-y-3">
+              <div className={`p-4 rounded-2xl border space-y-2 ${cardCls}`}>
+                <div className="font-bold text-sm flex items-center gap-2"><Languages className="w-4 h-4 text-blue-500" /> {t.language}</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {LANGUAGES.map((item) => (
+                    <button key={item.id} onClick={() => setLang(item.id)} className={`px-3 py-2 rounded-xl border text-xs font-semibold text-start flex justify-between items-center ${lang === item.id ? 'bg-blue-600 text-white border-blue-600' : cardCls}`}>
+                      <span>{item.native}</span>
+                      <span className="text-[10px] opacity-75">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className={`p-4 rounded-2xl border space-y-2 ${cardCls}`}>
+                <div className="font-bold text-sm">{t.themeMode}</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'day', label: t.day, icon: Sun },
+                    { id: 'night', label: t.night, icon: Moon },
+                    { id: 'system', label: t.device, icon: Monitor }
+                  ].map((m) => {
+                    const I = m.icon;
+                    return (
+                      <button key={m.id} onClick={() => setThemeMode(m.id)} className={`p-3 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 ${themeMode === m.id ? 'bg-blue-600 text-white border-blue-600' : cardCls}`}>
+                        <I className="w-4 h-4" /> {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className={`p-4 rounded-2xl border space-y-3 ${cardCls}`}>
+                <div className="font-bold text-sm flex items-center gap-2"><Layers className="w-4 h-4 text-indigo-500" /> {t.attendanceTemplates}</div>
+                <div className="space-y-2">
+                  {templatesList.map((tpl) => {
+                    const isSelected = activeCompany.activeTemplateId === tpl.id;
+                    return (
+                      <div key={tpl.id} className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${isSelected ? 'border-blue-500 bg-blue-500/5' : inputCls}`}>
+                        <button onClick={() => { updateActiveCompany((c) => ({ ...c, activeTemplateId: tpl.id })); showToast(`Active: ${tpl.name}`); }} className="text-start min-w-0 flex-1">
+                          <div className="text-xs font-bold">{tpl.name} {isSelected && <span className="text-blue-500 text-[10px]">• ACTIVE</span>}</div>
+                          <div className={`text-[10px] ${muted}`}>{tpl.shiftStart}–{tpl.shiftEnd} ({calculateDutyHours(tpl.shiftStart, tpl.shiftEnd)}h)</div>
+                        </button>
+                        {canManage && (
+                          <div className="flex gap-1">
+                            <button onClick={() => { setEditingTplId(tpl.id); setTplDraft({ ...tpl }); }} className="p-1.5 rounded-lg"><Edit2 className="w-3.5 h-3.5 text-blue-500" /></button>
+                            {templatesList.length > 1 && <button onClick={() => deleteTemplate(tpl)} className="p-1.5 rounded-lg"><Trash2 className="w-3.5 h-3.5 text-rose-500" /></button>}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {canManage && (
+                  <form onSubmit={handleSaveTemplate} className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                    <input required placeholder={t.templateName} value={tplDraft.name} onChange={(e) => setTplDraft({ ...tplDraft, name: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-xs ${inputCls}`} />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input type="time" value={tplDraft.shiftStart} onChange={(e) => setTplDraft({ ...tplDraft, shiftStart: e.target.value })} className={`px-2 py-1.5 rounded-lg border text-xs ${inputCls}`} />
+                      <input type="time" value={tplDraft.shiftEnd} onChange={(e) => setTplDraft({ ...tplDraft, shiftEnd: e.target.value })} className={`px-2 py-1.5 rounded-lg border text-xs ${inputCls}`} />
+                    </div>
+                    <div className="text-[10px] text-blue-500 font-semibold">{t.dutyHours}: {tplDraftHours.toFixed(1)} hrs</div>
+                    {[
+                      { key: 'autoPresent', label: t.autoPresent, icon: Check },
+                      { key: 'autoAbsent', label: t.autoAbsent, icon: X },
+                      { key: 'selfieBased', label: t.selfieBased, icon: Camera },
+                      { key: 'locationBased', label: t.locationBased, icon: MapPin },
+                      { key: 'trackInOut', label: t.trackInOut, icon: Clock },
+                      { key: 'allowPreviousDays', label: t.allowPreviousDays, icon: History }
+                    ].map((flag) => {
+                      const Icon = flag.icon;
+                      const active = Boolean(tplDraft[flag.key]);
+                      return (
+                        <div key={flag.key} className="flex items-center justify-between text-xs">
+                          <span className="flex items-center gap-2"><Icon className="w-3.5 h-3.5 text-slate-400" /> {flag.label}</span>
+                          <button type="button" onClick={() => setTplDraft((d) => ({ ...d, [flag.key]: !active }))} className={`px-3 py-1 rounded-full text-[10px] font-bold ${active ? 'bg-emerald-600 text-white' : 'bg-slate-500/20 text-slate-400'}`}>{active ? 'ON' : 'OFF'}</button>
+                        </div>
+                      );
+                    })}
+                    <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold">{editingTplId ? t.updateTemplate : t.saveTemplate}</button>
+                  </form>
+                )}
+              </div>
+
+              <div className={`p-4 rounded-2xl border text-center space-y-2 ${cardCls}`}>
+                <div className="text-xs font-bold">{t.builtBy}</div>
+                <button onClick={copyDiscord} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold inline-flex items-center gap-1">{t.copyDiscord} <Copy className="w-3.5 h-3.5" /></button>
+              </div>
+            </div>
+          )}
+
+          {screen === 'reports' && canManage && (
+            <div className="space-y-2">
+              {['Monthly Attendance (CSV)', 'Salary Slip Summary (PDF)', 'Geo-Fence Log'].map((r) => (
+                <div key={r} className={`p-4 rounded-2xl border flex justify-between items-center ${cardCls}`}>
+                  <span className="text-xs font-semibold">{r}</span>
+                  <button onClick={() => showToast(`Exported ${r}`)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px]">Export</button>
+                </div>
+              ))}
+            </div>
+          )}
+          {screen === 'work' && canManage && <div className={`p-4 rounded-2xl border ${cardCls}`}><div className="font-bold text-sm">Shifts</div><div className={`text-xs mt-1 ${muted}`}>{activeCompany.shifts}</div></div>}
+          {screen === 'broadcast' && canManage && (
+            <div className="space-y-3">
+              <div className={`p-4 rounded-2xl border space-y-2 ${cardCls}`}>
+                <textarea rows="3" value={broadcastMsg} onChange={(e) => setBroadcastMsg(e.target.value)} placeholder="Broadcast message..." className={`w-full p-2.5 rounded-xl border text-sm ${inputCls}`} />
+                <button onClick={() => { if (!broadcastMsg.trim()) return; const text = broadcastMsg.trim(); setBroadcasts([{ id: `b${Date.now()}`, text, by: actorTag, time: getNowTime() }, ...broadcasts]); setBroadcastMsg(''); }} className="w-full py-2.5 rounded-xl bg-pink-600 text-white text-xs font-semibold">Send</button>
+              </div>
+              {broadcasts.map((b) => <div key={b.id} className={`p-3 rounded-xl border ${cardCls}`}><div className="text-xs">{b.text}</div><div className={`text-[10px] mt-1 ${muted}`}>By {b.by} • {b.time}</div></div>)}
+            </div>
+          )}
+          {screen === 'approvals' && canManage && (
+            <div className="space-y-2">
+              {approvalsList.length === 0 ? <div className={`p-6 rounded-2xl border text-center text-xs ${cardCls} ${muted}`}>No pending approvals.</div> : approvalsList.map((ap) => (
+                <div key={ap.id} className={`p-4 rounded-2xl border space-y-2 ${cardCls}`}>
+                  <div className="flex justify-between"><span className="font-bold text-sm">{ap.staffName}</span><span className="text-[10px] text-amber-500 font-bold">{ap.status}</span></div>
+                  <div className="text-xs text-blue-500">{ap.type}: {ap.amount}</div>
+                  {ap.status === 'Pending' && (
+                    <div className="flex gap-2">
+                      <button onClick={() => handleApproval(ap, 'Approved')} className="flex-1 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold">Approve</button>
+                      <button onClick={() => handleApproval(ap, 'Rejected')} className="flex-1 py-2 rounded-xl bg-rose-500 text-white text-xs font-semibold">Reject</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </main>
+
+        <nav className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md border-t px-2 py-2 flex justify-around z-30 ${isDark ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'}`}>
+          {[
+            { id: 'home', label: t.home, icon: Home },
+            { id: isStaffRole ? 'self' : 'attendance', label: t.attendance, icon: Calendar },
+            { id: 'locations', label: 'Geo', icon: MapPin },
+            ...(canManage ? [{ id: 'logs', label: 'Logs', icon: History }] : []),
+            { id: 'settings', label: t.settings, icon: Settings }
+          ].map((n) => {
+            const Icon = n.icon;
+            const active = screen === n.id;
+            return (
+              <button key={n.id} onClick={() => setScreen(n.id)} className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl ${active ? 'text-blue-500 font-bold' : muted}`}>
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px]">{n.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Selfie Modal */}
+        {selfieModal && (
+          <div className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className={`w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3 ${cardCls}`}>
+              <div className="flex justify-between items-center">
+                <div>
+                  <h3 className="font-bold text-base">{t.selfieBased}</h3>
+                  <p className={`text-[11px] ${muted}`}>{selfieModal.staff.name} • {formatDateDisplay(selfieModal.targetDate)}</p>
+                </div>
+                <button onClick={() => { stopCameraStream(); setSelfieModal(null); }} aria-label="Close selfie modal"><X className="w-5 h-5" /></button>
+              </div>
+              {cameraError && <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-400 text-xs">{cameraError}</div>}
+              <div className="rounded-2xl overflow-hidden bg-slate-950 aspect-[4/3] flex items-center justify-center border border-slate-800 relative">
+                {selfiePreview ? (
+                  <img src={selfiePreview} alt="Selfie preview" className="w-full h-full object-cover" />
+                ) : cameraActive ? (
+                  <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+                ) : (
+                  <div className="text-center p-4 space-y-1">
+                    <Camera className="w-8 h-8 text-slate-500 mx-auto" />
+                    <div className="text-xs text-slate-400">Open front camera or upload photo</div>
+                  </div>
+                )}
+              </div>
+              <input ref={fileInputRef} type="file" accept="image/*" capture="user" onChange={handleSelfieFileUpload} className="hidden" />
+              <div className="grid grid-cols-2 gap-2">
+                {!selfiePreview ? (
+                  <>
+                    {!cameraActive ? (
+                      <button type="button" onClick={startFrontCamera} className="py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"><Camera className="w-4 h-4" /> {t.captureSelfie}</button>
+                    ) : (
+                      <button type="button" onClick={capturePhotoFromVideo} className="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"><Check className="w-4 h-4" /> Snap Photo</button>
+                    )}
+                    <button type="button" onClick={() => fileInputRef.current?.click()} className={`py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${inputCls}`}><Upload className="w-4 h-4" /> {t.uploadPhoto}</button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" onClick={() => { setSelfiePreview(''); startFrontCamera(); }} className={`py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${inputCls}`}><RefreshCw className="w-4 h-4" /> {t.retakeSelfie}</button>
+                    <button type="button" onClick={confirmSelfieAttendance} className="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"><Check className="w-4 h-4" /> {t.confirmSelfieHazri}</button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Attendance Detail Modal */}
+        {attModalStaff && canManage && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className={`w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3 ${cardCls}`}>
+              <div className="flex justify-between items-center">
+                <div><h3 className="font-bold text-base">{attModalStaff.name}</h3><p className={`text-[11px] ${muted}`}>{formatDateDisplay(attModalDate)} • {actorTag}</p></div>
+                <button onClick={() => setAttModalStaff(null)} aria-label="Close modal"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {['P', 'H', 'D', 'A'].map((st) => (
+                  <button key={st} onClick={() => setAttForm((f) => ({ ...f, status: st }))} className={`py-2 rounded-xl text-xs font-bold border ${attForm.status === st ? `${STATUS_META[st].bg} text-white ${STATUS_META[st].border}` : inputCls}`}>{st}</button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] font-semibold flex items-center gap-1"><Clock className="w-3 h-3" /> OT</label>
+                  <div className="flex items-center gap-1 mt-1">
+                    <button type="button" onClick={() => setAttForm((f) => ({ ...f, ot: Math.max(0, Number(f.ot) - 1) }))} className={`p-2 rounded-xl border ${inputCls}`}><Minus className="w-3.5 h-3.5" /></button>
+                    <input type="number" min="0" value={attForm.ot} onChange={(e) => setAttForm({ ...attForm, ot: e.target.value })} className={`w-full px-2 py-2 rounded-xl border text-sm text-center ${inputCls}`} />
+                    <button type="button" onClick={() => setAttForm((f) => ({ ...f, ot: Number(f.ot) + 1 }))} className={`p-2 rounded-xl border ${inputCls}`}><Plus className="w-3.5 h-3.5" /></button>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold flex items-center gap-1"><IndianRupee className="w-3 h-3" /> Fine</label>
+                  <input type="number" min="0" value={attForm.fine} onChange={(e) => setAttForm({ ...attForm, fine: e.target.value })} className={`w-full mt-1 px-3 py-2 rounded-xl border text-sm ${inputCls}`} />
+                </div>
+              </div>
+              <textarea rows="2" placeholder={t.doubleNoteReq} value={attForm.note} onChange={(e) => setAttForm({ ...attForm, note: e.target.value })} className={`w-full px-3 py-2 rounded-xl border text-sm ${inputCls}`} />
+              <button onClick={saveAttDetail} className="w-full py-3 rounded-xl bg-blue-600 text-white font-semibold text-sm">{t.saveHazriNote}</button>
+            </div>
+          </div>
+        )}
+
+        {/* Add Staff Modal */}
+        {showAddStaff && canManage && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <form onSubmit={handleAddStaff} className={`w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3 max-h-[90vh] overflow-y-auto ${cardCls}`}>
+              <div className="flex justify-between items-center"><h3 className="font-bold">{t.addStaff}</h3><button type="button" onClick={() => setShowAddStaff(false)} aria-label="Close"><X className="w-5 h-5" /></button></div>
+              <div>
+                <label className={`text-[10px] font-bold ${muted}`}>{t.attendanceTemplate}</label>
+                <select value={newStaff.templateId} onChange={(e) => handleSelectStaffTemplate(e.target.value)} className={`w-full mt-1 px-3 py-2 rounded-xl border text-xs font-semibold ${inputCls}`}>
+                  <option value="">{t.noTemplate}</option>
+                  {templatesList.map((tpl) => <option key={tpl.id} value={tpl.id}>{tpl.name} ({tpl.shiftStart}–{tpl.shiftEnd})</option>)}
+                </select>
+              </div>
+              <input required placeholder="Full Name" value={newStaff.name} onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${inputCls}`} />
+              <div className="grid grid-cols-2 gap-2">
+                <input placeholder="Phone" value={newStaff.phone} onChange={(e) => setNewStaff({ ...newStaff, phone: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${inputCls}`} />
+                <input placeholder="Role" value={newStaff.role} onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${inputCls}`} />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select value={newStaff.salaryType} onChange={(e) => setNewStaff({ ...newStaff, salaryType: e.target.value })} className={`px-2.5 py-2 rounded-xl border text-xs ${inputCls}`}>
+                  <option value="salary">{t.salaryBased}</option>
+                  <option value="daily">{t.dailyWage}</option>
+                  <option value="contract">{t.contract}</option>
+                </select>
+                <input required type="number" placeholder={t.baseRate} value={newStaff.salary} onChange={(e) => setNewStaff({ ...newStaff, salary: e.target.value })} className={`px-3 py-2 rounded-xl border text-sm ${inputCls}`} />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input type="time" value={newStaff.shiftStart} onChange={(e) => setNewStaff({ ...newStaff, shiftStart: e.target.value })} className={`px-2.5 py-2 rounded-xl border text-xs ${inputCls}`} />
+                <input type="time" value={newStaff.shiftEnd} onChange={(e) => setNewStaff({ ...newStaff, shiftEnd: e.target.value })} className={`px-2.5 py-2 rounded-xl border text-xs ${inputCls}`} />
+              </div>
+              <div className="flex items-center justify-between text-xs pt-1">
+                <span className="font-semibold">{t.selfieRequired}</span>
+                <button type="button" onClick={() => setNewStaff((d) => ({ ...d, selfieRequired: !d.selfieRequired }))} className={`px-3 py-1 rounded-full text-[10px] font-bold ${newStaff.selfieRequired ? 'bg-indigo-600 text-white' : 'bg-slate-500/20 text-slate-400'}`}>
+                  {newStaff.selfieRequired ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-blue-500/10 text-blue-500 text-xs font-bold flex justify-between">
+                <span>{t.dutyHours}:</span>
+                <span>{draftDutyHours.toFixed(1)} hrs</span>
+              </div>
+              <button type="submit" className="w-full py-3 rounded-xl bg-blue-600 text-white font-semibold text-sm">{t.saveStaff}</button>
+            </form>
+          </div>
+        )}
+
+        {/* Add Admin Modal */}
+        {showAddAdmin && canManage && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <form onSubmit={handleAddAdmin} className={`w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3 ${cardCls}`}>
+              <div className="flex justify-between items-center"><h3 className="font-bold">Add Admin / Moderator</h3><button type="button" onClick={() => setShowAddAdmin(false)} aria-label="Close"><X className="w-5 h-5" /></button></div>
+              <input required placeholder="Name" value={newAdmin.name} onChange={(e) => setNewAdmin({ ...newAdmin, name: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${inputCls}`} />
+              <input placeholder="Phone" value={newAdmin.phone} onChange={(e) => setNewAdmin({ ...newAdmin, phone: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${inputCls}`} />
+              <select value={newAdmin.role} onChange={(e) => setNewAdmin({ ...newAdmin, role: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${inputCls}`}>
+                <option value="Moderator">Moderator</option>
+                <option value="Admin">Admin</option>
+              </select>
+              <button type="submit" className="w-full py-3 rounded-xl bg-purple-600 text-white font-semibold text-sm">Add</button>
+            </form>
+          </div>
+        )}
+
+        {/* Add Advance Modal */}
+        {showAddAdvance && canManage && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <form onSubmit={handleAddAdvance} className={`w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3 ${cardCls}`}>
+              <div className="flex justify-between items-center"><h3 className="font-bold">Add {t.advance}</h3><button type="button" onClick={() => setShowAddAdvance(false)} aria-label="Close"><X className="w-5 h-5" /></button></div>
+              <input required type="number" placeholder="Amount (₹)" value={newAdvance.amount} onChange={(e) => setNewAdvance({ ...newAdvance, amount: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${inputCls}`} />
+              <input placeholder="Note" value={newAdvance.note} onChange={(e) => setNewAdvance({ ...newAdvance, note: e.target.value })} className={`w-full px-3 py-2.5 rounded-xl border text-sm ${inputCls}`} />
+              <button type="submit" className="w-full py-3 rounded-xl bg-amber-500 text-white font-semibold text-sm">Save {t.advance}</button>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <FactoryHazriAppInner />
+    </ErrorBoundary>
+  );
+}

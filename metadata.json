@@ -1,0 +1,6 @@
+{
+  "name": "Factory Hazri",
+  "description": "Multi-company factory attendance app with Firebase Auth & Firestore sync, geo-fence checks, staff isolation, Discord webhook test, 12 languages with RTL, and PIN-protected Developer Console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
