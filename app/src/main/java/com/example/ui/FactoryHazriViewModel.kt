@@ -14,15 +14,24 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.AccessRole
 import com.example.data.AccountLookupResult
 import com.example.data.AdminUser
 import com.example.data.AdvanceEntry
 import com.example.data.AppScreen
+import com.example.data.AppUpdateInfo
+import com.example.data.ApprovalRequest
 import com.example.data.AttendanceRecord
 import com.example.data.AttendanceTemplate
 import com.example.data.AuditLogEntry
 import com.example.data.BroadcastMessage
+import com.example.data.DiscordWebhookConfig
+import com.example.data.ShiftPreset
+import com.example.data.WorkTask
+import com.example.util.distanceMeters
+import com.example.util.postBroadcastNotification
+import com.example.util.readCurrentGpsLocation
 import com.example.data.CloudSyncResult
 import com.example.data.CompaniesListResult
 import com.example.data.Company
@@ -148,7 +157,13 @@ data class FactoryHazriUiState(
     val showAddAdvance: Boolean = false,
     val reportPreviewType: String? = null,
     val reportPreviewTitle: String = "",
-    val reportPreviewContent: String = ""
+    val reportPreviewContent: String = "",
+    val appUpdateInfo: AppUpdateInfo? = null,
+    val isUpdateBusy: Boolean = false,
+    val updateStatus: String = "",
+    val lastGeoDistanceMeters: Int? = null,
+    val lastGeoStatusText: String = "",
+    val isInsideGeoFence: Boolean = false
 ) {
     val hasActiveCompany: Boolean
         get() = persisted.activeCompanyId.isNotBlank() &&
@@ -292,22 +307,81 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
     private val _uiState = MutableStateFlow(FactoryHazriUiState())
     val uiState: StateFlow<FactoryHazriUiState> = _uiState.asStateFlow()
 
+    private var livePollingStarted = false
+    private var lastGeoCheckAtMs = 0L
+
     init {
         viewModelScope.launch {
             val prefs = withContext(Dispatchers.IO) { repository.loadOrSeed() }
             val online = NetworkMonitor.isOnline(getApplication())
             _uiState.update {
                 it.copy(
-                    isLoaded = true,
                     persisted = prefs.copy(
                         companies = emptyList(),
                         activeCompanyId = "",
                         selfStaffId = "",
                         onboardingStep = OnboardingStep.AUTH
                     ),
-                    isOfflineBlocked = !online,
-                    offlineErrorDetail = if (!online) "No Internet connection detected. Connect to the internet and tap Retry." else ""
+                    isOfflineBlocked = !online && prefs.authRefreshToken.isNotBlank(),
+                    offlineErrorDetail = if (!online && prefs.authRefreshToken.isNotBlank()) {
+                        "No Internet connection detected. Connect to the internet and tap Retry."
+                    } else ""
                 )
+            }
+            if (prefs.authRefreshToken.isNotBlank() && online) {
+                restoreSessionFromRefreshToken(prefs)
+            } else {
+                _uiState.update { it.copy(isLoaded = true) }
+            }
+        }
+    }
+
+    private suspend fun restoreSessionFromRefreshToken(prefs: PersistedAppState) {
+        when (val res = FirebaseRestClient.refreshIdToken(prefs.authRefreshToken)) {
+            is FirebaseAuthResult.Success -> {
+                _uiState.update { it.copy(isLoaded = true) }
+                handleAuthenticatedSession(
+                    uid = res.uid.ifBlank { prefs.authUid },
+                    idToken = res.idToken,
+                    email = prefs.userProfile.email,
+                    displayName = prefs.userProfile.name,
+                    emailVerified = prefs.userProfile.emailVerified,
+                    initialPhone = prefs.userProfile.phone,
+                    refreshToken = res.refreshToken.ifBlank { prefs.authRefreshToken },
+                    preferredCompanyId = prefs.lastCompanyId
+                )
+            }
+            is FirebaseAuthResult.Error -> {
+                val msg = res.message.uppercase()
+                val isRevoked = msg.contains("INVALID_REFRESH_TOKEN") ||
+                    msg.contains("TOKEN_EXPIRED") ||
+                    msg.contains("USER_DISABLED") ||
+                    msg.contains("USER_NOT_FOUND")
+                if (isRevoked) {
+                    updateMemoryState {
+                        it.copy(
+                            authUid = "",
+                            authIdToken = "",
+                            authRefreshToken = "",
+                            lastCompanyId = "",
+                            isOwnerAdmin = false,
+                            onboardingStep = OnboardingStep.AUTH,
+                            userProfile = UserProfile()
+                        )
+                    }
+                    _uiState.update { it.copy(isLoaded = true, authError = "Session expired. Please sign in again.") }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isLoaded = true,
+                            isOfflineBlocked = true,
+                            offlineErrorDetail = "Unable to restore session from Firebase:\n${res.message}"
+                        )
+                    }
+                }
+            }
+            FirebaseAuthResult.NotConfigured -> {
+                _uiState.update { it.copy(isLoaded = true) }
             }
         }
     }
@@ -322,6 +396,30 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         val next = transform(_uiState.value.persisted)
         _uiState.update { it.copy(persisted = next) }
         savePrefsOnly(next)
+    }
+
+    fun startLiveSyncLoop(context: Context) {
+        if (livePollingStarted) return
+        livePollingStarted = true
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            while (true) {
+                delay(20_000L)
+                val s = _uiState.value
+                if (s.persisted.onboardingStep == OnboardingStep.APP &&
+                    s.hasActiveCompany &&
+                    s.persisted.authIdToken.isNotBlank() &&
+                    NetworkMonitor.isOnline(appContext)
+                ) {
+                    refreshActiveCompanyFromServer(silentOnSuccess = true, appContextForAlerts = appContext)
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastGeoCheckAtMs >= 40_000L) {
+                        lastGeoCheckAtMs = nowMs
+                        checkLiveGeoFence(appContext, silent = true)
+                    }
+                }
+            }
+        }
     }
 
     fun retryConnection() {
@@ -341,8 +439,10 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             if (!p.userProfile.emailVerified || p.userProfile.phone.length < 10) {
                 refreshVerificationAndRoute()
             } else {
-                loadCompaniesAndRoute(p.authUid, p.authIdToken, p.userProfile.phone, p.isOwnerAdmin)
+                loadCompaniesAndRoute(p.authUid, p.authIdToken, p.userProfile.phone, p.isOwnerAdmin, p.lastCompanyId)
             }
+        } else if (p.authRefreshToken.isNotBlank()) {
+            viewModelScope.launch { restoreSessionFromRefreshToken(p) }
         }
     }
 
@@ -404,7 +504,8 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         val s = _uiState.value
         val allowed = when {
             screen == AppScreen.DEV -> s.isDevRole
-            s.isStaffRole -> screen in setOf(AppScreen.HOME, AppScreen.SELF, AppScreen.LOCATIONS, AppScreen.SETTINGS)
+            screen == AppScreen.DISCORD_WEBHOOK -> s.canManage
+            s.isStaffRole -> screen in setOf(AppScreen.HOME, AppScreen.SELF, AppScreen.WORK, AppScreen.BROADCAST, AppScreen.APPROVALS, AppScreen.SETTINGS)
             else -> true
         }
         if (!allowed) {
@@ -412,8 +513,8 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             return
         }
         _uiState.update { it.copy(screen = screen) }
-        if (s.hasActiveCompany && screen in setOf(AppScreen.HOME, AppScreen.ATTENDANCE, AppScreen.STAFF, AppScreen.LOCATIONS, AppScreen.SELF, AppScreen.PROFILE, AppScreen.LOGS)) {
-            refreshActiveCompanyFromServer(silentOnSuccess = true)
+        if (s.hasActiveCompany && screen in setOf(AppScreen.HOME, AppScreen.ATTENDANCE, AppScreen.STAFF, AppScreen.LOCATIONS, AppScreen.SELF, AppScreen.PROFILE, AppScreen.LOGS, AppScreen.WORK, AppScreen.BROADCAST, AppScreen.APPROVALS)) {
+            refreshActiveCompanyFromServer(silentOnSuccess = true, appContextForAlerts = getApplication())
         }
     }
 
@@ -421,6 +522,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         val s = _uiState.value
         val target = when {
             s.screen == AppScreen.PROFILE -> AppScreen.STAFF
+            s.screen == AppScreen.DISCORD_WEBHOOK -> AppScreen.SETTINGS
             s.isStaffRole -> AppScreen.SELF
             else -> AppScreen.HOME
         }
@@ -449,6 +551,9 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                 isOwnerAdmin = false,
                 authUid = "",
                 authIdToken = "",
+                authRefreshToken = "",
+                lastCompanyId = "",
+                lastSeenBroadcastId = "",
                 accessRole = AccessRole.STAFF,
                 devUnlocked = false,
                 selfStaffId = "",
@@ -502,6 +607,15 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update { it.copy(selectedDate = next) }
     }
 
+    fun setSelectedDate(isoDate: String) {
+        val today = getTodayIso()
+        val safe = if (isoDate > today) {
+            showToast("Future date attendance is not allowed")
+            today
+        } else isoDate
+        _uiState.update { it.copy(selectedDate = safe) }
+    }
+
     // --- 1. Google Account Picker Sign-In (CredentialManager -> Firebase Auth accounts:signInWithIdp) ---
     fun signInWithGoogle(activityContext: Context) {
         if (!NetworkMonitor.isOnline(getApplication())) {
@@ -541,7 +655,8 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                                 email = authRes.email,
                                 displayName = authRes.displayName.ifBlank { googleCred.displayName.orEmpty() },
                                 emailVerified = authRes.emailVerified,
-                                initialPhone = ""
+                                initialPhone = "",
+                                refreshToken = authRes.refreshToken
                             )
                         }
                         is FirebaseAuthResult.Error -> {
@@ -605,7 +720,8 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                         email = res.email,
                         displayName = res.displayName,
                         emailVerified = res.emailVerified,
-                        initialPhone = if (!isEmailInput) cleanDigits else ""
+                        initialPhone = if (!isEmailInput) cleanDigits else "",
+                        refreshToken = res.refreshToken
                     )
                 }
                 is FirebaseAuthResult.Error -> {
@@ -660,7 +776,8 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                         email = authEmail,
                         displayName = name.trim(),
                         emailVerified = res.emailVerified,
-                        initialPhone = cleanDigits
+                        initialPhone = cleanDigits,
+                        refreshToken = res.refreshToken
                     )
                 }
                 is FirebaseAuthResult.Error -> {
@@ -679,7 +796,9 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         email: String,
         displayName: String,
         emailVerified: Boolean,
-        initialPhone: String
+        initialPhone: String,
+        refreshToken: String = "",
+        preferredCompanyId: String = ""
     ) {
         // Fresh server lookup for authoritative emailVerified status
         val lookup = FirebaseRestClient.lookupAccount(idToken)
@@ -730,6 +849,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             it.copy(
                 authUid = uid,
                 authIdToken = idToken,
+                authRefreshToken = refreshToken.ifBlank { it.authRefreshToken },
                 isOwnerAdmin = ownerCheck,
                 userProfile = profile,
                 activeActor = effectiveName,
@@ -781,7 +901,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         }
 
         _uiState.update { it.copy(isAuthBusy = false, authError = "", isOfflineBlocked = false) }
-        loadCompaniesAndRoute(uid, idToken, effectivePhone, ownerCheck)
+        loadCompaniesAndRoute(uid, idToken, effectivePhone, ownerCheck, preferredCompanyId)
     }
 
     // --- 3. Compulsory Mobile + Email Verification Actions ---
@@ -909,7 +1029,13 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // --- 4. Company Gate (Strict server query — NO unassigned / default company access) ---
-    fun loadCompaniesAndRoute(uid: String, idToken: String, normalizedPhone: String, isOwner: Boolean) {
+    fun loadCompaniesAndRoute(
+        uid: String,
+        idToken: String,
+        normalizedPhone: String,
+        isOwner: Boolean,
+        preferredCompanyId: String = ""
+    ) {
         if (!ensureOnlineOrBlock(isRead = true)) return
         _uiState.update { it.copy(isCheckingAccess = true, isOfflineBlocked = false, cloudError = "") }
         viewModelScope.launch {
@@ -940,29 +1066,40 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                         }
                     }
 
+                    val preferred = if (preferredCompanyId.isNotBlank()) {
+                        matched.find { it.id == preferredCompanyId }
+                    } else null
+
                     if (matched.isEmpty()) {
-                        // NEVER show Gangotri Pipes or any existing company!
                         updateMemoryState {
                             it.copy(
                                 companies = emptyList(),
                                 activeCompanyId = "",
+                                lastCompanyId = "",
                                 selfStaffId = "",
                                 onboardingStep = OnboardingStep.CREATE_COMPANY
                             )
                         }
                         _uiState.update { it.copy(isCheckingAccess = false, isOfflineBlocked = false) }
-                    } else if (matched.size == 1 && matched.first().roleForUser.equals("Staff", ignoreCase = true)) {
-                        val only = matched.first()
-                        val staffRow = only.staff.find { st ->
+                    } else if (preferred != null || (matched.size == 1 && matched.first().roleForUser.equals("Staff", ignoreCase = true))) {
+                        val target = preferred ?: matched.first()
+                        val staffRow = target.staff.find { st ->
                             (st.uid.isNotBlank() && st.uid == uid) ||
                                 (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
                         }
+                        val nextRole = when {
+                            isOwner -> _uiState.value.persisted.accessRole
+                            target.roleForUser.equals("Admin", ignoreCase = true) -> AccessRole.ADMIN
+                            target.roleForUser.equals("Moderator", ignoreCase = true) -> AccessRole.MODERATOR
+                            else -> AccessRole.STAFF
+                        }
                         updateMemoryState {
                             it.copy(
-                                companies = listOf(only),
-                                activeCompanyId = only.id,
+                                companies = matched,
+                                activeCompanyId = target.id,
+                                lastCompanyId = target.id,
                                 selfStaffId = staffRow?.id.orEmpty(),
-                                accessRole = AccessRole.STAFF,
+                                accessRole = nextRole,
                                 onboardingStep = OnboardingStep.APP
                             )
                         }
@@ -970,9 +1107,11 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                             it.copy(
                                 isCheckingAccess = false,
                                 isOfflineBlocked = false,
-                                screen = AppScreen.SELF
+                                screen = if (nextRole == AccessRole.STAFF) AppScreen.SELF else AppScreen.HOME
                             )
                         }
+                        checkForNewBroadcastNotification(target, getApplication(), seedOnlyIfEmpty = true)
+                        checkLiveGeoFence(getApplication(), silent = true)
                     } else {
                         updateMemoryState {
                             it.copy(
@@ -1001,27 +1140,42 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun refreshActiveCompanyFromServer(silentOnSuccess: Boolean = false) {
+    private fun checkForNewBroadcastNotification(company: Company, context: Context, seedOnlyIfEmpty: Boolean = false) {
+        val newest = company.broadcasts.firstOrNull() ?: return
+        val seen = _uiState.value.persisted.lastSeenBroadcastId
+        if (newest.id == seen) return
+        if (seedOnlyIfEmpty && seen.isBlank()) {
+            updateMemoryState { it.copy(lastSeenBroadcastId = newest.id) }
+            return
+        }
+        updateMemoryState { it.copy(lastSeenBroadcastId = newest.id) }
+        postBroadcastNotification(context, "${company.name} Broadcast", "${newest.text} — ${newest.by}")
+    }
+
+    fun refreshActiveCompanyFromServer(silentOnSuccess: Boolean = false, appContextForAlerts: Context? = null) {
         val s = _uiState.value
         val compId = s.persisted.activeCompanyId
         val token = s.persisted.authIdToken
         if (compId.isBlank() || token.isBlank()) return
         if (!ensureOnlineOrBlock(isRead = true)) return
 
-        _uiState.update { it.copy(isSyncBusy = true, cloudError = "") }
+        if (!silentOnSuccess) _uiState.update { it.copy(isSyncBusy = true, cloudError = "") }
         viewModelScope.launch {
             when (val res = FirebaseRestClient.pullCompanySnapshot(compId, token)) {
                 is CloudSyncResult.DataLoaded -> {
                     val parsed = StateJsonCodec.decodeCompaniesJson(res.payloadJson)?.firstOrNull()
                     if (parsed != null) {
-                        val preservedRole = s.activeCompany.roleForUser
-                        val refreshed = parsed.copy(roleForUser = preservedRole)
+                        val liveRole = resolveLiveRole(parsed, s.persisted.authUid, s.persisted.userProfile.phone, s.isOwnerAdmin) ?: parsed.roleForUser
+                        val refreshed = parsed.copy(roleForUser = liveRole)
                         updateMemoryState { p ->
                             p.copy(companies = p.companies.map { if (it.id == refreshed.id) refreshed else it })
                         }
+                        if (appContextForAlerts != null) {
+                            checkForNewBroadcastNotification(refreshed, appContextForAlerts)
+                        }
                         _uiState.update { it.copy(isSyncBusy = false, isOfflineBlocked = false, cloudError = "") }
                         if (!silentOnSuccess) showToast("Refreshed from Firestore server")
-                    } else {
+                    } else if (!silentOnSuccess) {
                         _uiState.update {
                             it.copy(
                                 isSyncBusy = false,
@@ -1032,13 +1186,15 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                     }
                 }
                 is CloudSyncResult.Error -> {
-                    updateMemoryState { it.copy(companies = emptyList(), activeCompanyId = "", selfStaffId = "") }
-                    _uiState.update {
-                        it.copy(
-                            isSyncBusy = false,
-                            isOfflineBlocked = true,
-                            offlineErrorDetail = "No Internet or Firestore read failed:\n${res.message}"
-                        )
+                    if (!silentOnSuccess) {
+                        updateMemoryState { it.copy(companies = emptyList(), activeCompanyId = "", selfStaffId = "") }
+                        _uiState.update {
+                            it.copy(
+                                isSyncBusy = false,
+                                isOfflineBlocked = true,
+                                offlineErrorDetail = "No Internet or Firestore read failed:\n${res.message}"
+                            )
+                        }
                     }
                 }
                 else -> _uiState.update { it.copy(isSyncBusy = false) }
@@ -1067,6 +1223,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         updateMemoryState {
             it.copy(
                 activeCompanyId = companyId,
+                lastCompanyId = companyId,
                 selfStaffId = staffMatch?.id.orEmpty(),
                 accessRole = nextRole,
                 onboardingStep = OnboardingStep.APP
@@ -1078,7 +1235,9 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                 screen = if (nextRole == AccessRole.STAFF) AppScreen.SELF else AppScreen.HOME
             )
         }
-        refreshActiveCompanyFromServer(silentOnSuccess = true)
+        checkForNewBroadcastNotification(comp, getApplication(), seedOnlyIfEmpty = true)
+        refreshActiveCompanyFromServer(silentOnSuccess = true, appContextForAlerts = getApplication())
+        checkLiveGeoFence(getApplication(), silent = true)
     }
 
     fun createCompany(name: String, location: String, shifts: String = "Day / Night") {
@@ -1512,6 +1671,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             } else {
                 showToast("${staff.name}: $statusLabel")
             }
+            maybeSendDiscordEvent("attendance", "📋 **Attendance**: ${staff.name} → **$status** ($statusLabel) for $targetDate")
         }
     }
 
@@ -1714,19 +1874,154 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
     fun updateGeoFence(lat: Double?, lng: Double?, radius: Int?) {
         val s = _uiState.value
         if (!s.canManage || !s.hasActiveCompany) return
-        val nextGeo = s.activeCompany.geoFence.let { g ->
-            g.copy(
-                lat = lat ?: g.lat,
-                lng = lng ?: g.lng,
-                radiusMeters = (radius ?: g.radiusMeters).coerceAtLeast(25)
-            )
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "geoFence",
+            actionLabel = "Update Geo-Fence",
+            mutateOnServer = { c ->
+                c.copy(
+                    geoFence = c.geoFence.copy(
+                        lat = lat ?: c.geoFence.lat,
+                        lng = lng ?: c.geoFence.lng,
+                        radiusMeters = (radius ?: c.geoFence.radiusMeters).coerceAtLeast(25)
+                    )
+                )
+            }
+        )
+    }
+
+    fun applyGpsToActiveCompany(context: Context, onFilled: (Double, Double) -> Unit = { _, _ -> }) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        showToast("Fetching live GPS...")
+        readCurrentGpsLocation(
+            context = context,
+            onResult = { lat, lng ->
+                onFilled(lat, lng)
+                updateGeoFence(lat, lng, null)
+                showToast("GPS set: $lat, $lng")
+            },
+            onError = { msg -> showToast(msg) }
+        )
+    }
+
+    /**
+     * Real GPS Geo-Fence Check: compares device GPS against company plant coordinates.
+     * Automatically marks Present (P) for the matching geo-enabled staff member when inside radiusMeters.
+     */
+    fun checkLiveGeoFence(context: Context, silent: Boolean = false) {
+        val s = _uiState.value
+        if (!s.hasActiveCompany) return
+        if (!NetworkMonitor.isOnline(context)) return
+        val comp = s.activeCompany
+        val geo = comp.geoFence
+        val phoneNorm = normalizeMobileDigits(s.persisted.userProfile.phone)
+        val selfStaff = s.currentSelfStaff ?: comp.staff.find { st ->
+            (st.uid.isNotBlank() && st.uid == s.persisted.authUid) ||
+                (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
         }
-        commitCompanyWriteToFirestore(s.activeCompany.copy(geoFence = nextGeo), "geoFence", "Update Geo-Fence")
+        readCurrentGpsLocation(
+            context = context,
+            onResult = { curLat, curLng ->
+                val dist = distanceMeters(curLat, curLng, geo.lat, geo.lng).roundToInt()
+                val inside = dist <= geo.radiusMeters
+                _uiState.update {
+                    it.copy(
+                        lastGeoDistanceMeters = dist,
+                        isInsideGeoFence = inside,
+                        lastGeoStatusText = if (inside) "Inside plant (${dist}m / ${geo.radiusMeters}m)" else "Outside plant (${dist}m / ${geo.radiusMeters}m)"
+                    )
+                }
+                if (!silent) {
+                    showToast(if (inside) "Inside plant (${dist}m)" else "Outside plant (${dist}m away)")
+                }
+                if (selfStaff != null && selfStaff.geoEnabled) {
+                    val today = getTodayIso()
+                    val rec = comp.attendance[today]?.get(selfStaff.id)
+                    val now = getNowTime()
+                    if (inside && rec?.status.isNullOrBlank()) {
+                        commitCompanyWriteToFirestore(
+                            nextCompany = comp,
+                            fieldPathHint = "attendance.$today.${selfStaff.id}",
+                            actionLabel = "AUTO GEO_ENTRY (${selfStaff.name})",
+                            requireManage = false,
+                            mutateOnServer = { c ->
+                                val currDay = c.attendance[today].orEmpty().toMutableMap()
+                                val prev = currDay[selfStaff.id] ?: AttendanceRecord()
+                                currDay[selfStaff.id] = prev.copy(
+                                    status = "P",
+                                    entryTime = prev.entryTime.ifBlank { now },
+                                    note = prev.note.ifBlank { "Auto GPS Geo-Fence (${dist}m)" },
+                                    by = "GeoFence GPS",
+                                    time = now
+                                )
+                                val log = AuditLogEntry(
+                                    id = "geo_auto_${System.currentTimeMillis()}",
+                                    action = "GEO_ENTRY",
+                                    target = selfStaff.name,
+                                    actor = "GPS Auto",
+                                    date = formatDateDisplay(today),
+                                    time = now,
+                                    note = "Verified ${dist}m within ${c.geoFence.radiusMeters}m → Auto P"
+                                )
+                                c.copy(
+                                    geoFence = c.geoFence.copy(insideSite = true),
+                                    attendance = c.attendance + (today to currDay),
+                                    logs = listOf(log) + c.logs
+                                )
+                            }
+                        ) {
+                            postBroadcastNotification(context, "Geo-Fence Attendance", "${selfStaff.name} marked Present at $now (${dist}m from plant).")
+                            maybeSendDiscordEvent("geofence", "📍 **GEO_ENTRY**: ${selfStaff.name} marked Present (${dist}m from ${comp.name}).")
+                            showToast("Auto Present marked via GPS!")
+                        }
+                    } else if (!inside && rec?.status == "P" && rec.entryTime.isNotBlank() && rec.exitTime.isBlank() && dist > (geo.radiusMeters * 1.6).roundToInt()) {
+                        commitCompanyWriteToFirestore(
+                            nextCompany = comp,
+                            fieldPathHint = "attendance.$today.${selfStaff.id}.exitTime",
+                            actionLabel = "AUTO GEO_EXIT (${selfStaff.name})",
+                            requireManage = false,
+                            mutateOnServer = { c ->
+                                val currDay = c.attendance[today].orEmpty().toMutableMap()
+                                val prev = currDay[selfStaff.id]
+                                if (prev == null) {
+                                    c
+                                } else {
+                                    currDay[selfStaff.id] = prev.copy(exitTime = now, time = now)
+                                    val log = AuditLogEntry(
+                                        id = "geox_auto_${System.currentTimeMillis()}",
+                                        action = "GEO_EXIT",
+                                        target = selfStaff.name,
+                                        actor = "GPS Auto",
+                                        date = formatDateDisplay(today),
+                                        time = now,
+                                        note = "Left plant (${dist}m > ${c.geoFence.radiusMeters}m) → Exit $now"
+                                    )
+                                    c.copy(
+                                        attendance = c.attendance + (today to currDay),
+                                        logs = listOf(log) + c.logs
+                                    )
+                                }
+                            }
+                        ) {
+                            maybeSendDiscordEvent("geofence", "🚪 **GEO_EXIT**: ${selfStaff.name} exited ${comp.name} (${dist}m) at $now.")
+                        }
+                    }
+                }
+            },
+            onError = { msg ->
+                _uiState.update { it.copy(lastGeoStatusText = msg) }
+                if (!silent) showToast(msg)
+            }
+        )
     }
 
     fun simulateGeoEnter() {
         val s = _uiState.value
-        if (!s.hasActiveCompany) return
+        if (!s.isDevRole || !s.hasActiveCompany) {
+            showToast("Developer only")
+            return
+        }
         val now = getNowTime()
         val date = s.selectedDate
         val targets = s.visibleStaffList.filter { it.geoEnabled }
@@ -1760,7 +2055,10 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
 
     fun simulateGeoExit() {
         val s = _uiState.value
-        if (!s.hasActiveCompany) return
+        if (!s.isDevRole || !s.hasActiveCompany) {
+            showToast("Developer only")
+            return
+        }
         val now = getNowTime()
         val date = s.selectedDate
         val targets = s.visibleStaffList.filter { it.geoEnabled }
@@ -1849,6 +2147,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         ) {
             _uiState.update { it.copy(showAddStaff = false) }
             showToast("${normalized.name} added to Firestore")
+            maybeSendDiscordEvent("staff", "👤 **Staff Added**: ${normalized.name} (${normalized.role})")
         }
     }
 
@@ -1973,6 +2272,13 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         return comp.admins.firstOrNull()?.id == ad.id && ad.role.equals("Admin", ignoreCase = true)
     }
 
+    fun isOwnerAdminEntry(ad: AdminUser): Boolean {
+        val s = _uiState.value
+        if (s.isOwnerAdmin && ad.uid.isNotBlank() && ad.uid == s.persisted.authUid) return true
+        if (ad.phone.equals("Protected", ignoreCase = true)) return true
+        return isOwnerMobile(ad.phone)
+    }
+
     fun addAdmin(name: String, phone: String, role: String) {
         val s = _uiState.value
         if (!s.canManage || !s.hasActiveCompany || name.isBlank()) return
@@ -2036,33 +2342,334 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         val s = _uiState.value
         if (!s.canManage || !s.hasActiveCompany) return
         val ap = s.activeCompany.approvals.find { it.id == approvalId } ?: return
-        val nextCompany = s.activeCompany.let { c ->
-            c.copy(
-                approvals = c.approvals.map { if (it.id == approvalId) it.copy(status = status) else it },
-                logs = listOf(
-                    AuditLogEntry("ap_l_${System.currentTimeMillis()}", "$status Request", ap.staffName, s.actorTag, formatDateDisplay(s.selectedDate), getNowTime(), "${ap.type}: ${ap.amount}")
-                ) + c.logs
-            )
-        }
-        commitCompanyWriteToFirestore(nextCompany, "approvals", "$status ${ap.staffName}") {
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "approvals",
+            actionLabel = "$status ${ap.staffName}",
+            mutateOnServer = { c ->
+                c.copy(
+                    approvals = c.approvals.map { if (it.id == approvalId) it.copy(status = status) else it },
+                    logs = listOf(
+                        AuditLogEntry("ap_l_${System.currentTimeMillis()}", "$status Request", ap.staffName, s.actorTag, formatDateDisplay(s.selectedDate), getNowTime(), "${ap.type}: ${ap.amount}")
+                    ) + c.logs
+                )
+            }
+        ) {
             showToast("${ap.staffName}: $status")
+            maybeSendDiscordEvent("approval", "✅ **Approval $status**: ${ap.staffName} — ${ap.type}: ${ap.amount}")
         }
     }
 
-    fun sendBroadcast(message: String) {
-        if (message.isBlank() || !_uiState.value.canManage) return
-        val b = BroadcastMessage("b_${System.currentTimeMillis()}", message.trim(), _uiState.value.actorTag, getNowTime())
-        updateMemoryState { it.copy(broadcasts = listOf(b) + it.broadcasts) }
-        showToast("Broadcast sent")
+    fun submitStaffApprovalRequest(
+        type: String,
+        amountOrDays: String,
+        date: String,
+        note: String,
+        onDone: () -> Unit = {}
+    ) {
+        val s = _uiState.value
+        if (!s.hasActiveCompany) return
+        val cleanType = if (type.equals("Leave", ignoreCase = true)) "Leave" else "Advance"
+        val cleanAmt = amountOrDays.trim()
+        if (cleanAmt.isBlank()) {
+            showToast(if (cleanType == "Leave") "Enter leave date / days" else "Enter advance amount")
+            return
+        }
+        val selfStaff = s.currentSelfStaff
+        val staffId = selfStaff?.id ?: s.persisted.authUid.ifBlank { "staff_${System.currentTimeMillis()}" }
+        val staffName = selfStaff?.name ?: s.persisted.userProfile.name.ifBlank { "Staff Member" }
+        val req = ApprovalRequest(
+            id = "ap_${System.currentTimeMillis()}",
+            staffId = staffId,
+            staffName = staffName,
+            type = "$cleanType Request",
+            amount = if (cleanType == "Advance" && !cleanAmt.startsWith("₹")) "₹$cleanAmt" else cleanAmt,
+            date = date.ifBlank { getTodayIso() },
+            note = note.trim(),
+            status = "Pending"
+        )
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "approvals",
+            actionLabel = "$cleanType Request by $staffName",
+            requireManage = false,
+            mutateOnServer = { c ->
+                c.copy(
+                    approvals = listOf(req) + c.approvals,
+                    logs = listOf(
+                        AuditLogEntry("ap_r_${System.currentTimeMillis()}", "$cleanType Request", staffName, staffName, formatDateDisplay(getTodayIso()), getNowTime(), "${req.amount} ${req.note}")
+                    ) + c.logs
+                )
+            }
+        ) {
+            showToast("$cleanType request submitted!")
+            maybeSendDiscordEvent("approval", "📝 **New $cleanType Request**: $staffName — ${req.amount} (${req.date})")
+            onDone()
+        }
     }
 
-    // --- Discord Webhook Test ---
+    // --- Shift Presets ---
+    fun saveShiftPreset(editingId: String?, preset: ShiftPreset) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany || preset.name.isBlank()) return
+        val finalPreset = preset.copy(
+            id = editingId ?: "sh_${System.currentTimeMillis()}",
+            name = preset.name.trim(),
+            startTime = preset.startTime.trim().ifBlank { "09:00" },
+            endTime = preset.endTime.trim().ifBlank { "18:00" }
+        )
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "shiftPresets",
+            actionLabel = if (editingId != null) "Update Shift ${finalPreset.name}" else "Add Shift ${finalPreset.name}",
+            mutateOnServer = { c ->
+                val list = if (editingId != null) {
+                    c.shiftPresets.map { if (it.id == editingId) finalPreset else it }
+                } else {
+                    c.shiftPresets + finalPreset
+                }
+                c.copy(
+                    shiftPresets = list,
+                    shifts = list.joinToString(" / ") { it.name }
+                )
+            }
+        ) {
+            showToast("Saved shift: ${finalPreset.name}")
+        }
+    }
+
+    fun deleteShiftPreset(preset: ShiftPreset) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        if (s.activeCompany.shiftPresets.size <= 1) {
+            showToast("Keep at least one shift")
+            return
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "shiftPresets",
+            actionLabel = "Delete Shift ${preset.name}",
+            mutateOnServer = { c ->
+                val remaining = c.shiftPresets.filterNot { it.id == preset.id }
+                c.copy(
+                    shiftPresets = remaining,
+                    shifts = remaining.joinToString(" / ") { it.name }
+                )
+            }
+        ) {
+            showToast("Deleted shift ${preset.name}")
+        }
+    }
+
+    // --- Manage Work (Today's Work + Special Role Pending Jobs) ---
+    fun addWorkTask(title: String, note: String, isPendingJob: Boolean) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany || title.isBlank()) return
+        val task = WorkTask(
+            id = "wt_${System.currentTimeMillis()}",
+            title = title.trim(),
+            note = note.trim(),
+            date = s.selectedDate,
+            createdBy = s.actorTag,
+            isPendingJob = isPendingJob,
+            done = false
+        )
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "workTasks",
+            actionLabel = if (isPendingJob) "Add Pending Job" else "Add Today Work",
+            mutateOnServer = { c ->
+                c.copy(workTasks = listOf(task) + c.workTasks)
+            }
+        ) {
+            showToast(if (isPendingJob) "Pending job added" else "Today's work added")
+            maybeSendDiscordEvent("work", "🛠️ **${if (isPendingJob) "Pending Job" else "Today's Work"}**: ${task.title}")
+        }
+    }
+
+    fun toggleWorkTaskDone(taskId: String) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "workTasks",
+            actionLabel = "Toggle Work Status",
+            mutateOnServer = { c ->
+                c.copy(workTasks = c.workTasks.map { if (it.id == taskId) it.copy(done = !it.done) else it })
+            }
+        )
+    }
+
+    fun deleteWorkTask(taskId: String) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "workTasks",
+            actionLabel = "Delete Work Item",
+            mutateOnServer = { c ->
+                c.copy(workTasks = c.workTasks.filterNot { it.id == taskId })
+            }
+        )
+    }
+
+    // --- Broadcast (Firestore Synced + Local Notification + Multi-device Polling) ---
+    fun sendBroadcast(context: Context, message: String) {
+        val s = _uiState.value
+        if (message.isBlank() || !s.canManage || !s.hasActiveCompany) return
+        val clean = message.trim()
+        val b = BroadcastMessage("b_${System.currentTimeMillis()}", clean, s.actorTag, "${formatDateDisplay(getTodayIso())} ${getNowTime()}")
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "broadcasts",
+            actionLabel = "Broadcast Message",
+            mutateOnServer = { c ->
+                c.copy(
+                    broadcasts = (listOf(b) + c.broadcasts).take(100),
+                    logs = listOf(
+                        AuditLogEntry("bc_l_${System.currentTimeMillis()}", "BROADCAST", c.name, s.actorTag, formatDateDisplay(getTodayIso()), getNowTime(), clean.take(80))
+                    ) + c.logs
+                )
+            }
+        ) {
+            updateMemoryState { it.copy(lastSeenBroadcastId = b.id) }
+            postBroadcastNotification(context, "${s.activeCompany.name} Broadcast", clean)
+            maybeSendDiscordEvent("broadcast", "📢 **Broadcast**: $clean")
+            showToast("Broadcast sent & saved!")
+        }
+    }
+
+    // --- In-App Update Check (Firestore app_meta/latest) ---
+    fun checkForAppUpdate() {
+        val s = _uiState.value
+        if (!ensureOnlineOrBlock(isRead = true)) return
+        val token = s.persisted.authIdToken
+        if (token.isBlank()) {
+            _uiState.update { it.copy(updateStatus = "Sign in first to check updates.") }
+            return
+        }
+        _uiState.update { it.copy(isUpdateBusy = true, updateStatus = "Checking for updates...") }
+        viewModelScope.launch {
+            val info = FirebaseRestClient.fetchLatestAppUpdate(token)
+            val status = when {
+                info == null -> "No update info published yet (current v${BuildConfig.VERSION_NAME})."
+                info.versionCode > BuildConfig.VERSION_CODE -> "New update v${info.versionName} available!"
+                else -> "You are on the latest version (v${BuildConfig.VERSION_NAME})."
+            }
+            _uiState.update {
+                it.copy(
+                    isUpdateBusy = false,
+                    appUpdateInfo = info,
+                    updateStatus = status
+                )
+            }
+        }
+    }
+
+    fun publishAppUpdate(versionCode: Int, versionName: String, downloadUrl: String, releaseNotes: String) {
+        val s = _uiState.value
+        if (!s.isOwnerAdmin) {
+            showToast("Developer only")
+            return
+        }
+        if (downloadUrl.isBlank() || !downloadUrl.startsWith("http")) {
+            showToast("Enter a valid https:// APK download link")
+            return
+        }
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        _uiState.update { it.copy(isUpdateBusy = true) }
+        val info = AppUpdateInfo(
+            versionCode = versionCode.coerceAtLeast(1),
+            versionName = versionName.trim().ifBlank { "1.0" },
+            downloadUrl = downloadUrl.trim(),
+            releaseNotes = releaseNotes.trim()
+        )
+        viewModelScope.launch {
+            when (val res = FirebaseRestClient.saveLatestAppUpdate(s.persisted.authIdToken, info)) {
+                is CloudSyncResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isUpdateBusy = false,
+                            appUpdateInfo = info,
+                            updateStatus = "Published update v${info.versionName} (code ${info.versionCode})"
+                        )
+                    }
+                    showToast("Update link published!")
+                }
+                is CloudSyncResult.Error -> {
+                    _uiState.update { it.copy(isUpdateBusy = false, updateStatus = res.message) }
+                }
+                else -> _uiState.update { it.copy(isUpdateBusy = false) }
+            }
+        }
+    }
+
+    fun openUpdateDownload(context: Context, url: String) {
+        if (url.isBlank()) return
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            showToast("Could not open download link")
+        }
+    }
+
+    // --- Discord Webhook Config & Test (Firestore Synced) ---
     fun setDiscordWebhookUrl(url: String) = updateMemoryState { it.copy(discordWebhookUrl = url.trim()) }
 
-    fun sendDiscordWebhookTest(customMessage: String = "") {
+    fun saveDiscordWebhookConfig(config: DiscordWebhookConfig, onDone: () -> Unit = {}) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) return
+        val clean = config.copy(webhookUrl = config.webhookUrl.trim())
+        if (clean.enabled && clean.webhookUrl.isNotBlank() &&
+            !clean.webhookUrl.startsWith("https://discord.com/api/webhooks/") &&
+            !clean.webhookUrl.startsWith("https://discordapp.com/api/webhooks/")
+        ) {
+            showToast("Enter a valid https://discord.com/api/webhooks/... URL")
+            return
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "discordWebhook",
+            actionLabel = "Save Discord Webhook",
+            mutateOnServer = { c -> c.copy(discordWebhook = clean) }
+        ) {
+            updateMemoryState { it.copy(discordWebhookUrl = clean.webhookUrl) }
+            showToast("Discord webhook settings saved!")
+            onDone()
+        }
+    }
+
+    private fun maybeSendDiscordEvent(eventType: String, body: String) {
+        val s = _uiState.value
+        val cfg = s.activeCompany.discordWebhook
+        if (!cfg.enabled || cfg.webhookUrl.isBlank()) return
+        val allowed = when (eventType) {
+            "attendance" -> cfg.notifyAttendance
+            "geofence" -> cfg.notifyGeoFence
+            "approval" -> cfg.notifyApprovals
+            "broadcast" -> cfg.notifyBroadcasts
+            "staff" -> cfg.notifyStaffChanges
+            "work" -> cfg.notifyWorkTasks
+            else -> false
+        }
+        if (!allowed) return
+        val finalMsg = buildString {
+            append(body)
+            if (cfg.includeActorName) append("\n• By: ${s.actorTag}")
+            if (cfg.includeTimestamp) append(" • ${formatDateDisplay(getTodayIso())} ${getNowTime()}")
+        }
+        viewModelScope.launch {
+            FirebaseRestClient.sendDiscordWebhookTest(cfg.webhookUrl, finalMsg)
+        }
+    }
+
+    fun sendDiscordWebhookTest(customMessage: String = "", overrideUrl: String = "") {
         val s = _uiState.value
         if (!ensureOnlineOrBlock(isRead = false)) return
-        val webhook = s.persisted.discordWebhookUrl
+        val webhook = overrideUrl.ifBlank { s.activeCompany.discordWebhook.webhookUrl }.ifBlank { s.persisted.discordWebhookUrl }.trim()
         if (webhook.isBlank()) {
             showToast("Enter your Discord Webhook URL first")
             return
@@ -2176,6 +2783,9 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         name: String,
         location: String,
         shifts: String,
+        lat: Double? = null,
+        lng: Double? = null,
+        radiusMeters: Int? = null,
         onDone: () -> Unit = {}
     ) {
         val cleanName = name.trim()
@@ -2193,10 +2803,16 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             fieldPathHint = "company_info",
             actionLabel = "Edit Company $cleanName",
             mutateOnServer = { c ->
+                val nextGeo = c.geoFence.copy(
+                    lat = lat ?: c.geoFence.lat,
+                    lng = lng ?: c.geoFence.lng,
+                    radiusMeters = (radiusMeters ?: c.geoFence.radiusMeters).coerceAtLeast(25)
+                )
                 c.copy(
                     name = cleanName,
                     location = location.trim().ifBlank { "Main Plant" },
                     shifts = shifts.trim().ifBlank { "Day / Night" },
+                    geoFence = nextGeo,
                     logs = listOf(
                         AuditLogEntry(
                             "comp_ed_${System.currentTimeMillis()}",
@@ -2205,7 +2821,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                             _uiState.value.actorTag,
                             formatDateDisplay(getTodayIso()),
                             getNowTime(),
-                            "Location: ${location.trim().ifBlank { "Main Plant" }}"
+                            "Location: ${location.trim().ifBlank { "Main Plant" }} • Geo: ${nextGeo.lat},${nextGeo.lng} (${nextGeo.radiusMeters}m)"
                         )
                     ) + c.logs
                 )

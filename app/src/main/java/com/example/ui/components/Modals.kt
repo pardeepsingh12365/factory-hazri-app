@@ -338,18 +338,21 @@ fun AddStaffDialog(
 ) {
     val semantic = LocalSemanticColors.current
     val templates = state.activeCompany.templates
+    val shifts = state.activeCompany.shiftPresets
     val defaultTpl = state.activeTemplate ?: templates.firstOrNull()
 
     var selectedTplId by remember { mutableStateOf(defaultTpl?.id.orEmpty()) }
     var tplMenuOpen by remember { mutableStateOf(false) }
+    var shiftMenuOpen by remember { mutableStateOf(false) }
+    var selectedShiftId by remember { mutableStateOf(shifts.firstOrNull()?.id.orEmpty()) }
     var salMenuOpen by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("Operator") }
     var salaryType by remember { mutableStateOf("salary") }
     var salaryText by remember { mutableStateOf("") }
-    var shiftStart by remember { mutableStateOf(defaultTpl?.shiftStart ?: "09:00") }
-    var shiftEnd by remember { mutableStateOf(defaultTpl?.shiftEnd ?: "18:00") }
+    var shiftStart by remember { mutableStateOf(shifts.firstOrNull()?.startTime ?: defaultTpl?.shiftStart ?: "09:00") }
+    var shiftEnd by remember { mutableStateOf(shifts.firstOrNull()?.endTime ?: defaultTpl?.shiftEnd ?: "18:00") }
     var geoEnabled by remember { mutableStateOf(defaultTpl?.locationBased ?: true) }
 
     val dutyHours = calculateDutyHours(shiftStart, shiftEnd)
@@ -494,6 +497,37 @@ fun AddStaffDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                if (shifts.isNotEmpty()) {
+                    val activeShift = shifts.find { it.id == selectedShiftId }
+                    ExposedDropdownMenuBox(
+                        expanded = shiftMenuOpen,
+                        onExpandedChange = { shiftMenuOpen = !shiftMenuOpen }
+                    ) {
+                        OutlinedTextField(
+                            value = activeShift?.let { "${it.name} (${it.startTime}–${it.endTime})" } ?: "Custom Shift",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Select Shift") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = shiftMenuOpen) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = shiftMenuOpen, onDismissRequest = { shiftMenuOpen = false }) {
+                            shifts.forEach { sh ->
+                                DropdownMenuItem(
+                                    text = { Text("${sh.name} (${sh.startTime}–${sh.endTime})") },
+                                    onClick = {
+                                        selectedShiftId = sh.id
+                                        shiftStart = sh.startTime
+                                        shiftEnd = sh.endTime
+                                        shiftMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -675,9 +709,14 @@ fun EditStaffDialog(
 ) {
     val semantic = LocalSemanticColors.current
     val templates = state.activeCompany.templates
+    val shifts = state.activeCompany.shiftPresets
 
     var selectedTplId by remember(staff.id) { mutableStateOf(staff.templateId) }
     var tplMenuOpen by remember { mutableStateOf(false) }
+    var shiftMenuOpen by remember { mutableStateOf(false) }
+    var selectedShiftId by remember(staff.id) {
+        mutableStateOf(shifts.find { it.startTime == staff.shiftStart && it.endTime == staff.shiftEnd }?.id.orEmpty())
+    }
     var salMenuOpen by remember { mutableStateOf(false) }
     var name by remember(staff.id) { mutableStateOf(staff.name) }
     var phone by remember(staff.id) { mutableStateOf(staff.phone.filter { it.isDigit() }.take(10)) }
@@ -834,6 +873,37 @@ fun EditStaffDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                if (shifts.isNotEmpty()) {
+                    val activeShift = shifts.find { it.id == selectedShiftId }
+                    ExposedDropdownMenuBox(
+                        expanded = shiftMenuOpen,
+                        onExpandedChange = { shiftMenuOpen = !shiftMenuOpen }
+                    ) {
+                        OutlinedTextField(
+                            value = activeShift?.let { "${it.name} (${it.startTime}–${it.endTime})" } ?: "Custom Shift",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Select Shift") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = shiftMenuOpen) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = shiftMenuOpen, onDismissRequest = { shiftMenuOpen = false }) {
+                            shifts.forEach { sh ->
+                                DropdownMenuItem(
+                                    text = { Text("${sh.name} (${sh.startTime}–${sh.endTime})") },
+                                    onClick = {
+                                        selectedShiftId = sh.id
+                                        shiftStart = sh.startTime
+                                        shiftEnd = sh.endTime
+                                        shiftMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

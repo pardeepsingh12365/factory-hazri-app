@@ -2,14 +2,19 @@ import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
   Auth,
   GoogleAuthProvider,
+  OAuthProvider,
   browserLocalPersistence,
+  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   sendEmailVerification,
+  sendPasswordResetEmail,
   setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
   User,
 } from 'firebase/auth';
 import {
@@ -157,6 +162,52 @@ export async function signInWithGoogleChooser(): Promise<User | null> {
     }
     throw err;
   }
+}
+
+export async function signInWithAppleChooser(): Promise<User | null> {
+  assertOnline();
+  const provider = new OAuthProvider('apple.com');
+  provider.addScope('email');
+  provider.addScope('name');
+  try {
+    const cred = await signInWithPopup(auth!, provider);
+    return cred.user;
+  } catch (err) {
+    const code = String((err as { code?: string })?.code || '');
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth!, provider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function signInWithEmailPass(email: string, password: string): Promise<User> {
+  assertOnline();
+  const cred = await signInWithEmailAndPassword(auth!, email.trim(), password);
+  return cred.user;
+}
+
+export async function signUpWithEmailPass(
+  name: string,
+  email: string,
+  password: string
+): Promise<User> {
+  assertOnline();
+  const cred = await createUserWithEmailAndPassword(auth!, email.trim(), password);
+  if (name.trim()) {
+    await updateProfile(cred.user, { displayName: name.trim() }).catch(() => {});
+  }
+  await sendEmailVerification(cred.user).catch(() => {});
+  return cred.user;
+}
+
+export async function resetPasswordEmail(email: string): Promise<void> {
+  assertOnline();
+  await sendPasswordResetEmail(auth!, email.trim());
 }
 
 export async function resolveGoogleRedirectResult(): Promise<User | null> {

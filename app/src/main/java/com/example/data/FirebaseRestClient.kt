@@ -202,6 +202,47 @@ object FirebaseRestClient {
         }
     }
 
+    // --- Refresh Firebase ID Token (keeps session alive across app restarts) ---
+    suspend fun refreshIdToken(refreshToken: String): FirebaseAuthResult =
+        withContext(Dispatchers.IO) {
+            val key = webApiKey()
+            if (key.isEmpty()) return@withContext FirebaseAuthResult.NotConfigured
+            if (refreshToken.isBlank()) return@withContext FirebaseAuthResult.Error("INVALID_REFRESH_TOKEN")
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("https://securetoken.googleapis.com/v1/token?key=$key")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    doOutput = true
+                    applyNoCacheHeaders()
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                }
+                val body = "grant_type=refresh_token&refresh_token=${java.net.URLEncoder.encode(refreshToken, "UTF-8")}"
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrNull()
+                if (code in 200..299 && json != null) {
+                    FirebaseAuthResult.Success(
+                        uid = json.optString("user_id"),
+                        idToken = json.optString("id_token"),
+                        email = "",
+                        refreshToken = json.optString("refresh_token", refreshToken)
+                    )
+                } else {
+                    val errMsg = json?.optJSONObject("error")?.optString("message").orEmpty().ifBlank { text.take(180) }
+                    FirebaseAuthResult.Error("HTTP $code: $errMsg")
+                }
+            } catch (e: Exception) {
+                FirebaseAuthResult.Error("No Internet (${e.javaClass.simpleName}): ${e.message ?: "Offline"}")
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
     // --- Account Lookup (always fresh server check for emailVerified) ---
     suspend fun lookupAccount(idToken: String): AccountLookupResult = withContext(Dispatchers.IO) {
         val key = webApiKey()
@@ -565,4 +606,33 @@ object FirebaseRestClient {
             conn?.disconnect()
         }
     }
+
+    suspend fun fetchLatestAppUpdate(idToken: String): AppUpdateInfo? = withContext(Dispatchers.IO) {
+        if (!isConfigured() || idToken.isBlank()) return@withContext null
+        when (val res = getFirestoreDocResult("app_meta/latest", idToken)) {
+            is FirestoreDocResult.Success -> {
+                val f = res.doc.optJSONObject("fields") ?: return@withContext null
+                AppUpdateInfo(
+                    versionCode = f.optJSONObject("versionCode")?.optString("integerValue")?.toIntOrNull() ?: 1,
+                    versionName = f.optJSONObject("versionName")?.optString("stringValue").orEmpty().ifBlank { "1.0" },
+                    downloadUrl = f.optJSONObject("downloadUrl")?.optString("stringValue").orEmpty(),
+                    releaseNotes = f.optJSONObject("releaseNotes")?.optString("stringValue").orEmpty()
+                )
+            }
+            else -> null
+        }
+    }
+
+    suspend fun saveLatestAppUpdate(idToken: String, info: AppUpdateInfo): CloudSyncResult =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured() || idToken.isBlank()) return@withContext CloudSyncResult.NotConfigured
+            val fields = JSONObject().apply {
+                put("versionCode", JSONObject().put("integerValue", info.versionCode.toString()))
+                put("versionName", JSONObject().put("stringValue", info.versionName.trim()))
+                put("downloadUrl", JSONObject().put("stringValue", info.downloadUrl.trim()))
+                put("releaseNotes", JSONObject().put("stringValue", info.releaseNotes.trim()))
+                put("updatedAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
+            }
+            patchFirestoreDoc("app_meta/latest", idToken, fields)
+        }
 }

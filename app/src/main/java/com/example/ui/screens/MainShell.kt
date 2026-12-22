@@ -135,15 +135,15 @@ fun MainAppShell(
         if (state.canManage) {
             add(NavItem(AppScreen.ATTENDANCE, copy.dailyHazri, Icons.Filled.CalendarMonth))
             add(NavItem(AppScreen.STAFF, copy.staffList, Icons.Filled.Group))
+            add(NavItem(AppScreen.LOCATIONS, copy.locations, Icons.Filled.LocationOn))
         } else {
             add(NavItem(AppScreen.SELF, copy.myAttendance, Icons.Filled.Group))
         }
-        add(NavItem(AppScreen.LOCATIONS, copy.locations, Icons.Filled.LocationOn))
+        add(NavItem(AppScreen.WORK, if (state.canManage) copy.manageWork else "Work", Icons.Filled.Work))
+        add(NavItem(AppScreen.BROADCAST, copy.broadcast, Icons.Filled.Campaign))
+        add(NavItem(AppScreen.APPROVALS, copy.myApprovals, Icons.Filled.CheckCircle))
         if (state.canManage) {
             add(NavItem(AppScreen.REPORTS, copy.reports, Icons.Filled.Description))
-            add(NavItem(AppScreen.WORK, copy.manageWork, Icons.Filled.Work))
-            add(NavItem(AppScreen.BROADCAST, copy.broadcast, Icons.Filled.Campaign))
-            add(NavItem(AppScreen.APPROVALS, copy.myApprovals, Icons.Filled.CheckCircle))
             add(NavItem(AppScreen.ADMINS, copy.adminsMods, Icons.Filled.AdminPanelSettings))
             add(NavItem(AppScreen.LOGS, copy.auditLogs, Icons.Filled.History))
         }
@@ -156,8 +156,13 @@ fun MainAppShell(
     val bottomItems = buildList {
         add(NavItem(AppScreen.HOME, copy.home, Icons.Filled.Home))
         add(NavItem(if (state.isStaffRole) AppScreen.SELF else AppScreen.ATTENDANCE, copy.attendance, Icons.Filled.CalendarMonth))
-        add(NavItem(AppScreen.LOCATIONS, "Geo", Icons.Filled.LocationOn))
-        if (state.canManage) add(NavItem(AppScreen.LOGS, "Logs", Icons.Filled.History))
+        if (state.canManage) {
+            add(NavItem(AppScreen.LOCATIONS, "Geo", Icons.Filled.LocationOn))
+            add(NavItem(AppScreen.LOGS, "Logs", Icons.Filled.History))
+        } else {
+            add(NavItem(AppScreen.WORK, "Work", Icons.Filled.Work))
+            add(NavItem(AppScreen.BROADCAST, "Alerts", Icons.Filled.Campaign))
+        }
         add(NavItem(AppScreen.SETTINGS, copy.settings, Icons.Filled.Settings))
     }
 
@@ -313,8 +318,8 @@ fun MainAppShell(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    if (state.screen == AppScreen.PROFILE) {
-                                        IconButton(onClick = { viewModel.navigateTo(AppScreen.STAFF) }) {
+                                    if (state.screen == AppScreen.PROFILE || state.screen == AppScreen.DISCORD_WEBHOOK) {
+                                        IconButton(onClick = { viewModel.goBack() }) {
                                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                                         }
                                     } else {
@@ -514,15 +519,16 @@ fun MainAppShell(
                                 AppScreen.ATTENDANCE -> if (state.canManage) AttendanceScreen(state, copy, viewModel)
                                 AppScreen.STAFF -> if (state.canManage) StaffListScreen(state, copy, viewModel)
                                 AppScreen.PROFILE, AppScreen.SELF -> StaffProfileScreen(state, copy, viewModel)
-                                AppScreen.LOCATIONS -> LocationsScreen(state, copy, viewModel)
+                                AppScreen.LOCATIONS -> if (state.canManage) LocationsScreen(state, copy, viewModel)
                                 AppScreen.ADMINS -> if (state.canManage) AdminsScreen(state, viewModel)
                                 AppScreen.LOGS -> if (state.canManage) AuditLogsScreen(state, copy, viewModel)
                                 AppScreen.DEV -> if (state.isDevRole) DevConsoleScreen(state, copy, viewModel)
                                 AppScreen.SETTINGS -> SettingsScreen(state, copy, viewModel)
+                                AppScreen.DISCORD_WEBHOOK -> if (state.canManage) DiscordWebhookScreen(state, viewModel)
                                 AppScreen.REPORTS -> if (state.canManage) ReportsScreen(state, copy, viewModel)
-                                AppScreen.WORK -> if (state.canManage) ManageWorkScreen(state)
-                                AppScreen.BROADCAST -> if (state.canManage) BroadcastScreen(state, viewModel)
-                                AppScreen.APPROVALS -> if (state.canManage) ApprovalsScreen(state, viewModel)
+                                AppScreen.WORK -> ManageWorkScreen(state, viewModel)
+                                AppScreen.BROADCAST -> BroadcastScreen(state, viewModel)
+                                AppScreen.APPROVALS -> ApprovalsScreen(state, viewModel)
                             }
                             Spacer(Modifier.height(16.dp))
                         }

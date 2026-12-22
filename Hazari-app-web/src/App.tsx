@@ -30,13 +30,17 @@ import {
   isFirebaseConfigured,
   isOfflineError,
   reloadAuthUserFromServer,
+  resetPasswordEmail,
   resolveGoogleRedirectResult,
   resolveLiveCompanyRole,
   saveCompanyToServer,
   saveUserProfileToServer,
   sendDiscordWebhookTest,
+  signInWithAppleChooser,
+  signInWithEmailPass,
   signInWithGoogleChooser,
   signOutUser,
+  signUpWithEmailPass,
   triggerEmailVerification,
   appendLog,
 } from './firebase';
@@ -379,6 +383,79 @@ export function App() {
       } else {
         setAuthError(msg);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    setBusy(true);
+    setAuthError('');
+    try {
+      const user = await signInWithAppleChooser();
+      if (user) {
+        await hydrateSessionFromServer(user);
+      }
+    } catch (err) {
+      const msg = formatFirebaseError(err);
+      if (isOfflineError(err)) {
+        setOfflineMsg(msg);
+        setStep('offline');
+      } else {
+        setAuthError(msg);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setBusy(true);
+    setAuthError('');
+    try {
+      const user = await signInWithEmailPass(email, password);
+      await hydrateSessionFromServer(user);
+    } catch (err) {
+      const msg = formatFirebaseError(err);
+      if (isOfflineError(err)) {
+        setOfflineMsg(msg);
+        setStep('offline');
+      } else {
+        setAuthError(msg);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEmailSignUp = async (name: string, email: string, password: string) => {
+    setBusy(true);
+    setAuthError('');
+    try {
+      const user = await signUpWithEmailPass(name, email, password);
+      pushToast('Account created! Verification email sent to your inbox.', 'success');
+      await hydrateSessionFromServer(user);
+    } catch (err) {
+      const msg = formatFirebaseError(err);
+      if (isOfflineError(err)) {
+        setOfflineMsg(msg);
+        setStep('offline');
+      } else {
+        setAuthError(msg);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasswordReset = async (email: string) => {
+    setBusy(true);
+    setAuthError('');
+    try {
+      await resetPasswordEmail(email);
+      pushToast('Password reset link sent to your email!', 'success');
+    } catch (err) {
+      setAuthError(formatFirebaseError(err));
     } finally {
       setBusy(false);
     }
@@ -1162,6 +1239,10 @@ export function App() {
           busy={busy}
           error={authError}
           onGoogleSignIn={handleGoogleSignIn}
+          onAppleSignIn={handleAppleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onPasswordReset={handlePasswordReset}
         />
         <ToastStack
           toasts={toasts}

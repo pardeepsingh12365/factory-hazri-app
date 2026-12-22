@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -49,9 +51,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDatePickerState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,7 +152,7 @@ fun HomeDashboardScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${formatDateDisplay(state.selectedDate)} • ${state.activeTemplate?.name ?: "Default"}",
+                        text = if (state.isStaffRole) formatDateDisplay(state.selectedDate) else "${formatDateDisplay(state.selectedDate)} • ${state.activeTemplate?.name ?: "Default"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFD6E4FF)
                     )
@@ -155,17 +163,19 @@ fun HomeDashboardScreen(
                         color = Color.White
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (geo.insideSite) EmeraldPresent.copy(alpha = 0.28f) else Color(0x33FFFFFF),
-                    border = BorderStroke(1.dp, if (geo.insideSite) EmeraldPresent else Color(0x55FFFFFF))
-                ) {
-                    Text(
-                        text = if (geo.insideSite) copy.insideSite else copy.outsideSite,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                if (state.canManage) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (geo.insideSite) EmeraldPresent.copy(alpha = 0.28f) else Color(0x33FFFFFF),
+                        border = BorderStroke(1.dp, if (geo.insideSite) EmeraldPresent else Color(0x55FFFFFF))
+                    ) {
+                        Text(
+                            text = if (geo.insideSite) copy.insideSite else copy.outsideSite,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
 
@@ -184,7 +194,9 @@ fun HomeDashboardScreen(
     val tiles = if (state.isStaffRole) {
         listOf(
             HomeTileData(AppScreen.SELF, copy.myAttendance, "P/H/D/A, In/Out & Advance", Icons.Filled.CalendarMonth, EmeraldPresent),
-            HomeTileData(AppScreen.LOCATIONS, copy.locations, if (geo.insideSite) copy.insideSite else copy.outsideSite, Icons.Filled.LocationOn, CobaltPrimary),
+            HomeTileData(AppScreen.WORK, "Work", "Assigned tasks", Icons.Filled.Work, TealWork),
+            HomeTileData(AppScreen.BROADCAST, copy.broadcast, "Plant Alerts", Icons.Filled.Campaign, PinkBroadcast),
+            HomeTileData(AppScreen.APPROVALS, copy.myApprovals, "Advance & Leave", Icons.Filled.CheckCircle, AmberHalf),
             HomeTileData(AppScreen.SETTINGS, copy.settings, "${copy.language} & Theme", Icons.Filled.Settings, Color(0xFF475569))
         )
     } else {
@@ -272,6 +284,7 @@ private fun SummaryStatChip(value: String, label: String, modifier: Modifier = M
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttendanceScreen(
     state: FactoryHazriUiState,
@@ -283,8 +296,49 @@ fun AttendanceScreen(
     val isAtToday = state.selectedDate >= getTodayIso()
     val daySummary = state.todaySummary
     val markedCount = daySummary.present + daySummary.absent + daySummary.doubleShift + daySummary.halfDay
+    var showDatePicker by remember { mutableStateOf(false) }
 
-    // Date Stepper (Strictly blocked at Today — no future dates)
+    if (showDatePicker) {
+        val utcSdf = remember {
+            SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+        }
+        val initialMillis = remember(state.selectedDate) {
+            runCatching { utcSdf.parse(state.selectedDate)?.time }.getOrNull() ?: System.currentTimeMillis()
+        }
+        val todayEndMillis = remember {
+            val todayIso = getTodayIso()
+            (runCatching { utcSdf.parse(todayIso)?.time }.getOrNull() ?: System.currentTimeMillis()) + 86_399_999L
+        }
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialMillis,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= todayEndMillis
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            val picked = utcSdf.format(Date(millis))
+                            viewModel.setSelectedDate(picked)
+                        }
+                        showDatePicker = false
+                    }
+                ) { Text("Select", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    // Date Stepper with clickable calendar DatePicker (strictly blocked at Today — no future dates)
     SurfaceCard {
         Row(
             modifier = Modifier
@@ -296,19 +350,31 @@ fun AttendanceScreen(
             IconButton(onClick = { viewModel.shiftSelectedDate(-1) }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous day")
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = formatDateDisplay(state.selectedDate),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontFamily = JetBrainsMono
-                )
-                if (isAtToday) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showDatePicker = true }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("attendance_date_picker_trigger")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.CalendarMonth, contentDescription = "Pick date", tint = CobaltPrimary, modifier = Modifier.size(16.dp))
                     Text(
-                        text = "Today (future dates locked)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CobaltPrimary
+                        text = formatDateDisplay(state.selectedDate),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontFamily = JetBrainsMono
                     )
                 }
+                Text(
+                    text = if (isAtToday) "Today • Tap to check back dates" else "Tap to change date",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CobaltPrimary
+                )
             }
             IconButton(
                 onClick = { viewModel.shiftSelectedDate(1) },
@@ -736,7 +802,7 @@ fun StaffProfileScreen(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (staff.geoEnabled) {
+                if (state.canManage && staff.geoEnabled) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = CobaltPrimary.copy(alpha = 0.14f)

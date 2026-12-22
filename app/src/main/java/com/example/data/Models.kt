@@ -62,6 +62,7 @@ enum class AppScreen(val route: String) {
     ADMINS("admins"),
     LOGS("logs"),
     SETTINGS("settings"),
+    DISCORD_WEBHOOK("discord_webhook"),
     DEV("dev")
 }
 
@@ -180,11 +181,48 @@ data class AuditLogEntry(
     val note: String = ""
 )
 
+data class ShiftPreset(
+    val id: String,
+    val name: String,
+    val startTime: String = "09:00",
+    val endTime: String = "18:00"
+)
+
+data class WorkTask(
+    val id: String,
+    val title: String,
+    val note: String = "",
+    val date: String = "",
+    val createdBy: String = "",
+    val isPendingJob: Boolean = false,
+    val done: Boolean = false
+)
+
+data class AppUpdateInfo(
+    val versionCode: Int = 1,
+    val versionName: String = "1.0",
+    val downloadUrl: String = "",
+    val releaseNotes: String = ""
+)
+
 data class BroadcastMessage(
     val id: String,
     val text: String,
     val by: String,
     val time: String
+)
+
+data class DiscordWebhookConfig(
+    val enabled: Boolean = false,
+    val webhookUrl: String = "",
+    val notifyAttendance: Boolean = true,
+    val notifyGeoFence: Boolean = true,
+    val notifyApprovals: Boolean = true,
+    val notifyBroadcasts: Boolean = true,
+    val notifyStaffChanges: Boolean = false,
+    val notifyWorkTasks: Boolean = false,
+    val includeActorName: Boolean = true,
+    val includeTimestamp: Boolean = true
 )
 
 data class Company(
@@ -194,6 +232,7 @@ data class Company(
     val creatorUid: String = "",
     val geoFence: GeoFenceConfig = GeoFenceConfig(),
     val templates: List<AttendanceTemplate> = defaultNamedTemplates(),
+    val shiftPresets: List<ShiftPreset> = defaultShiftPresets(),
     val activeTemplateId: String = "tpl_geo_shift",
     val roleForUser: String = "Staff",
     val shifts: String = "Day / Night",
@@ -202,7 +241,10 @@ data class Company(
     val admins: List<AdminUser> = emptyList(),
     val moderators: List<AdminUser> = emptyList(),
     val approvals: List<ApprovalRequest> = emptyList(),
-    val logs: List<AuditLogEntry> = emptyList()
+    val logs: List<AuditLogEntry> = emptyList(),
+    val workTasks: List<WorkTask> = emptyList(),
+    val broadcasts: List<BroadcastMessage> = emptyList(),
+    val discordWebhook: DiscordWebhookConfig = DiscordWebhookConfig()
 )
 
 data class PersistedAppState(
@@ -215,6 +257,9 @@ data class PersistedAppState(
     val isOwnerAdmin: Boolean = false,
     val authUid: String = "",
     val authIdToken: String = "",
+    val authRefreshToken: String = "",
+    val lastCompanyId: String = "",
+    val lastSeenBroadcastId: String = "",
     val discordWebhookUrl: String = "",
     val accessRole: AccessRole = AccessRole.STAFF,
     val devUnlocked: Boolean = false,
@@ -383,6 +428,11 @@ fun defaultNamedTemplates(): List<AttendanceTemplate> = listOf(
     )
 )
 
+fun defaultShiftPresets(): List<ShiftPreset> = listOf(
+    ShiftPreset(id = "sh_day", name = "Day Shift", startTime = "09:00", endTime = "18:00"),
+    ShiftPreset(id = "sh_night", name = "Night Shift", startTime = "20:00", endTime = "08:00")
+)
+
 fun initialAccounts(): List<AppAccount> = emptyList()
 
 fun initialBroadcasts(): List<BroadcastMessage> = emptyList()
@@ -394,19 +444,43 @@ fun initialCompanies(): List<Company> = emptyList()
 object StateJsonCodec {
 
     /**
-     * Persists ONLY client UI preferences (language, themeMode, discordWebhookUrl).
-     * Never stores companies, staff, attendance, roles, broadcasts, or auth tokens locally.
+     * Persists ONLY client UI preferences and the Firebase Auth session token so users stay logged in.
+     * Never caches companies, staff, attendance, roles, or broadcasts locally — always fetched from Firestore.
      */
     fun encodeState(state: PersistedAppState): String {
         val root = JSONObject()
         root.put("lang", state.lang)
         root.put("themeMode", state.themeMode.id)
         root.put("discordWebhookUrl", state.discordWebhookUrl)
+        root.put("authUid", state.authUid)
+        root.put("authRefreshToken", state.authRefreshToken)
+        root.put("lastCompanyId", state.activeCompanyId.ifBlank { state.lastCompanyId })
+        root.put("lastSeenBroadcastId", state.lastSeenBroadcastId)
+        root.put("userName", state.userProfile.name)
+        root.put("userEmail", state.userProfile.email)
+        root.put("userPhone", state.userProfile.phone)
+        root.put("userEmailVerified", state.userProfile.emailVerified)
+        root.put("isOwnerAdmin", state.isOwnerAdmin)
+        root.put("accessRole", state.accessRole.id)
+        root.put("activeActor", state.activeActor)
         return root.toString()
     }
 
     fun decodeState(json: String): PersistedAppState = try {
         val root = JSONObject(json)
+        val uid = root.optString("authUid", "")
+        val refresh = root.optString("authRefreshToken", "")
+        val isOwner = root.optBoolean("isOwnerAdmin", false)
+        val profile = UserProfile(
+            uid = uid,
+            name = root.optString("userName", ""),
+            phone = root.optString("userPhone", ""),
+            email = root.optString("userEmail", ""),
+            emailVerified = root.optBoolean("userEmailVerified", false),
+            role = if (isOwner) "admin" else "staff",
+            companyId = root.optString("lastCompanyId", ""),
+            isOwner = isOwner
+        )
         PersistedAppState(
             lang = root.optString("lang", "en"),
             themeMode = ThemeMode.fromId(root.optString("themeMode", "system")),
@@ -414,16 +488,19 @@ object StateJsonCodec {
             onboardingStep = OnboardingStep.AUTH,
             firebaseConfig = FirebaseConfigState(projectId = FIREBASE_PROJECT_ID),
             accounts = emptyList(),
-            userProfile = UserProfile(),
-            isOwnerAdmin = false,
-            authUid = "",
+            userProfile = profile,
+            isOwnerAdmin = isOwner,
+            authUid = uid,
             authIdToken = "",
-            accessRole = AccessRole.STAFF,
+            authRefreshToken = refresh,
+            lastCompanyId = root.optString("lastCompanyId", ""),
+            lastSeenBroadcastId = root.optString("lastSeenBroadcastId", ""),
+            accessRole = if (isOwner) AccessRole.fromId(root.optString("accessRole", "admin")) else AccessRole.STAFF,
             devUnlocked = false,
             selfStaffId = "",
             companies = emptyList(),
             activeCompanyId = "",
-            activeActor = "",
+            activeActor = root.optString("activeActor", ""),
             broadcasts = emptyList()
         )
     } catch (_: Exception) {
@@ -476,6 +553,16 @@ object StateJsonCodec {
                     }
                 })
                 put("activeTemplateId", c.activeTemplateId)
+                put("shiftPresets", JSONArray().apply {
+                    c.shiftPresets.forEach { sp ->
+                        put(JSONObject().apply {
+                            put("id", sp.id)
+                            put("name", sp.name)
+                            put("startTime", sp.startTime)
+                            put("endTime", sp.endTime)
+                        })
+                    }
+                })
                 put("creatorUid", c.creatorUid)
                 put("roleForUser", c.roleForUser)
                 put("shifts", c.shifts)
@@ -578,6 +665,42 @@ object StateJsonCodec {
                             put("note", l.note)
                         })
                     }
+                })
+                put("workTasks", JSONArray().apply {
+                    c.workTasks.forEach { w ->
+                        put(JSONObject().apply {
+                            put("id", w.id)
+                            put("title", w.title)
+                            put("note", w.note)
+                            put("date", w.date)
+                            put("createdBy", w.createdBy)
+                            put("isPendingJob", w.isPendingJob)
+                            put("done", w.done)
+                        })
+                    }
+                })
+                put("broadcasts", JSONArray().apply {
+                    c.broadcasts.forEach { b ->
+                        put(JSONObject().apply {
+                            put("id", b.id)
+                            put("text", b.text)
+                            put("by", b.by)
+                            put("time", b.time)
+                        })
+                    }
+                })
+                put("discordWebhook", JSONObject().apply {
+                    val dw = c.discordWebhook
+                    put("enabled", dw.enabled)
+                    put("webhookUrl", dw.webhookUrl)
+                    put("notifyAttendance", dw.notifyAttendance)
+                    put("notifyGeoFence", dw.notifyGeoFence)
+                    put("notifyApprovals", dw.notifyApprovals)
+                    put("notifyBroadcasts", dw.notifyBroadcasts)
+                    put("notifyStaffChanges", dw.notifyStaffChanges)
+                    put("notifyWorkTasks", dw.notifyWorkTasks)
+                    put("includeActorName", dw.includeActorName)
+                    put("includeTimestamp", dw.includeTimestamp)
                 })
             })
         }
@@ -733,6 +856,64 @@ object StateJsonCodec {
                 }
             } ?: emptyList()
 
+            val shiftPresets = o.optJSONArray("shiftPresets")?.let { spa ->
+                (0 until spa.length()).mapNotNull { si ->
+                    spa.optJSONObject(si)?.let { so ->
+                        ShiftPreset(
+                            id = so.optString("id", "sh_$si"),
+                            name = so.optString("name", "Shift ${si + 1}"),
+                            startTime = so.optString("startTime", "09:00"),
+                            endTime = so.optString("endTime", "18:00")
+                        )
+                    }
+                }
+            }?.ifEmpty { defaultShiftPresets() } ?: defaultShiftPresets()
+
+            val workTasks = o.optJSONArray("workTasks")?.let { wa ->
+                (0 until wa.length()).mapNotNull { wi ->
+                    wa.optJSONObject(wi)?.let { wo ->
+                        WorkTask(
+                            id = wo.optString("id", "wt_$wi"),
+                            title = wo.optString("title", ""),
+                            note = wo.optString("note", ""),
+                            date = wo.optString("date", getTodayIso()),
+                            createdBy = wo.optString("createdBy", ""),
+                            isPendingJob = wo.optBoolean("isPendingJob", false),
+                            done = wo.optBoolean("done", false)
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val broadcasts = o.optJSONArray("broadcasts")?.let { ba ->
+                (0 until ba.length()).mapNotNull { bi ->
+                    ba.optJSONObject(bi)?.let { bo ->
+                        BroadcastMessage(
+                            id = bo.optString("id", "bc_$bi"),
+                            text = bo.optString("text", ""),
+                            by = bo.optString("by", ""),
+                            time = bo.optString("time", "")
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val dwObj = o.optJSONObject("discordWebhook")
+            val discordWebhook = if (dwObj != null) {
+                DiscordWebhookConfig(
+                    enabled = dwObj.optBoolean("enabled", false),
+                    webhookUrl = dwObj.optString("webhookUrl", ""),
+                    notifyAttendance = dwObj.optBoolean("notifyAttendance", true),
+                    notifyGeoFence = dwObj.optBoolean("notifyGeoFence", true),
+                    notifyApprovals = dwObj.optBoolean("notifyApprovals", true),
+                    notifyBroadcasts = dwObj.optBoolean("notifyBroadcasts", true),
+                    notifyStaffChanges = dwObj.optBoolean("notifyStaffChanges", false),
+                    notifyWorkTasks = dwObj.optBoolean("notifyWorkTasks", false),
+                    includeActorName = dwObj.optBoolean("includeActorName", true),
+                    includeTimestamp = dwObj.optBoolean("includeTimestamp", true)
+                )
+            } else DiscordWebhookConfig()
+
             Company(
                 id = o.optString("id", "comp_$i"),
                 name = o.optString("name", "Company"),
@@ -745,6 +926,7 @@ object StateJsonCodec {
                     insideSite = g?.optBoolean("insideSite", false) ?: false
                 ),
                 templates = tpls,
+                shiftPresets = shiftPresets,
                 activeTemplateId = o.optString("activeTemplateId", tpls.first().id),
                 roleForUser = o.optString("roleForUser", "Staff"),
                 shifts = o.optString("shifts", "Day / Night"),
@@ -753,7 +935,10 @@ object StateJsonCodec {
                 admins = admins,
                 moderators = moderators,
                 approvals = approvals,
-                logs = logs
+                logs = logs,
+                workTasks = workTasks,
+                broadcasts = broadcasts,
+                discordWebhook = discordWebhook
             )
         }
 }

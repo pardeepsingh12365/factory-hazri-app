@@ -88,16 +88,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.SystemUpdate
+import com.example.BuildConfig
+import com.example.data.AppScreen
 import com.example.data.AttendanceTemplate
 import com.example.data.Company
+import com.example.data.DiscordWebhookConfig
 import com.example.data.FIREBASE_AUTH_DOMAIN
 import com.example.data.FIREBASE_PROJECT_ID
+import com.example.data.ShiftPreset
 import com.example.data.ThemeMode
 import com.example.data.calculateDutyHours
 import com.example.data.formatInr
+import com.example.data.getTodayIso
 import com.example.data.maskMobileForUi
 import com.example.ui.FactoryHazriUiState
 import com.example.ui.FactoryHazriViewModel
+import com.example.util.readCurrentGpsLocation
 import com.example.ui.components.SurfaceCard
 import com.example.ui.localization.APP_LANGUAGES
 import com.example.ui.localization.AppCopy
@@ -194,6 +206,7 @@ fun LocationsScreen(
             }
 
             if (state.canManage) {
+                val context = LocalContext.current
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = latText,
@@ -223,21 +236,57 @@ fun LocationsScreen(
                         modifier = Modifier.weight(0.85f)
                     )
                 }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.applyGpsToActiveCompany(context) { lat, lng ->
+                            latText = lat.toString()
+                            lngText = lng.toString()
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, CobaltPrimary.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("geo_use_gps_btn")
+                ) {
+                    Icon(Icons.Filled.MyLocation, contentDescription = null, tint = CobaltPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Set Site Location Using Live GPS", color = CobaltPrimary, fontWeight = FontWeight.Bold)
+                }
                 Button(
-                    onClick = { viewModel.simulateGeoEnter() },
+                    onClick = { viewModel.checkLiveGeoFence(context, silent = false) },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPresent),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("geo_simulate_enter")
-                ) { Text(copy.simulateEnter, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
-                Button(
-                    onClick = { viewModel.simulateGeoExit() },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AmberHalf),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("geo_simulate_exit")
-                ) { Text(copy.simulateExit, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("geo_check_live_btn")
+                ) {
+                    Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Check Live GPS Distance Now", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                if (state.lastGeoStatusText.isNotBlank()) {
+                    Text(
+                        text = state.lastGeoStatusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = JetBrainsMono,
+                        color = if (state.isInsideGeoFence) EmeraldPresent else AmberHalf
+                    )
+                }
+            }
+
+            // Simulate buttons visible ONLY for Developer role
+            if (state.isDevRole) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { viewModel.simulateGeoEnter() },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPresent),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("geo_simulate_enter")
+                    ) { Text(copy.simulateEnter, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                    Button(
+                        onClick = { viewModel.simulateGeoExit() },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberHalf),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("geo_simulate_exit")
+                    ) { Text(copy.simulateExit, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                }
             }
         }
     }
@@ -329,16 +378,19 @@ fun AdminsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
 
     allManagers.forEach { ad ->
         val isCreator = viewModel.isCreatorAdmin(ad)
+        val isOwnerDev = viewModel.isOwnerAdminEntry(ad)
         SurfaceCard {
             Row(
                 modifier = Modifier.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(ad.name, style = MaterialTheme.typography.titleSmall)
                         Text("(${ad.role})", style = MaterialTheme.typography.labelSmall, color = PurpleAdmin)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (isCreator) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
@@ -352,15 +404,28 @@ fun AdminsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
                                 )
                             }
                         }
+                        if (isOwnerDev) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = IndigoAccent.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    "Developer",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = IndigoAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
-                    val displayPhone = if (ad.phone.equals("Protected", ignoreCase = true) || ad.phone.isBlank()) {
-                        "Hidden"
+                    val displayPhone = if (isOwnerDev || ad.phone.equals("Protected", ignoreCase = true) || ad.phone.isBlank()) {
+                        "Protected (Verified)"
                     } else {
                         maskMobileForUi(ad.phone)
                     }
                     Text(displayPhone, style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMono, color = semantic.mutedText)
                 }
-                if (isCreator) {
+                if (isCreator || isOwnerDev) {
                     Icon(
                         imageVector = Icons.Filled.Lock,
                         contentDescription = "Protected creator admin",
@@ -660,35 +725,141 @@ fun SettingsScreen(
     val semantic = LocalSemanticColors.current
     val context = LocalContext.current
 
-    // 12-Language Selector
+    // 1. TOP App Update Card
+    var showDevPublishUpdate by remember { mutableStateOf(false) }
+    var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.1") }
+    var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
+    var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
+
     SurfaceCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.Language, contentDescription = null, tint = CobaltPrimary, modifier = Modifier.size(18.dp))
-                Text(copy.language, style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = EmeraldPresent, modifier = Modifier.size(20.dp))
+                    Column {
+                        Text("App Update", style = MaterialTheme.typography.titleSmall)
+                        Text("Current: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    }
+                }
+                Button(
+                    onClick = { viewModel.checkForAppUpdate() },
+                    enabled = !state.isUpdateBusy,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+                    modifier = Modifier.height(48.dp).testTag("settings_check_update_btn")
+                ) {
+                    if (state.isUpdateBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Text("Check", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
             }
-            APP_LANGUAGES.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { item ->
-                        val selected = state.persisted.lang == item.id
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) CobaltPrimary else semantic.inputBg,
-                            border = BorderStroke(1.dp, if (selected) CobaltPrimary else semantic.cardBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { viewModel.setLanguage(item.id) }
-                                .testTag("lang_option_${item.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+            if (state.updateStatus.isNotBlank()) {
+                Text(state.updateStatus, style = MaterialTheme.typography.bodySmall, color = CobaltPrimary)
+            }
+            val latest = state.appUpdateInfo
+            if (latest != null && latest.downloadUrl.isNotBlank() && latest.versionCode > BuildConfig.VERSION_CODE) {
+                if (latest.releaseNotes.isNotBlank()) {
+                    Text(latest.releaseNotes, style = MaterialTheme.typography.bodySmall, color = semantic.mutedText)
+                }
+                Button(
+                    onClick = { viewModel.openUpdateDownload(context, latest.downloadUrl) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPresent),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Download v${latest.versionName}", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+            if (state.isOwnerAdmin) {
+                TextButton(onClick = { showDevPublishUpdate = !showDevPublishUpdate }) {
+                    Text(if (showDevPublishUpdate) "Hide Developer Update Publisher" else "Developer: Publish Latest APK Link")
+                }
+                if (showDevPublishUpdate) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = pubCode, onValueChange = { pubCode = it.filter { c -> c.isDigit() } }, label = { Text("Code") }, singleLine = true, modifier = Modifier.weight(0.7f))
+                        OutlinedTextField(value = pubName, onValueChange = { pubName = it }, label = { Text("Version") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(value = pubUrl, onValueChange = { pubUrl = it }, label = { Text("APK Download URL (GitHub Release https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        "Tip: Upload FactoryHazri.apk to GitHub Releases & paste https://github.com/<user>/<repo>/releases/latest/download/FactoryHazri.apk",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.mutedText
+                    )
+                    OutlinedTextField(value = pubNotes, onValueChange = { pubNotes = it }, label = { Text("Release Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        onClick = { viewModel.publishAppUpdate(pubCode.toIntOrNull() ?: 2, pubName, pubUrl, pubNotes) },
+                        enabled = !state.isUpdateBusy && pubUrl.startsWith("http"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = IndigoAccent),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) { Text("Save Update Info to Cloud", fontWeight = FontWeight.Bold, color = Color.White) }
+                }
+            }
+        }
+    }
+
+    // 2. Collapsible 12-Language Selector (starts minimized)
+    var langExpanded by remember { mutableStateOf(false) }
+    val activeLangLabel = remember(state.persisted.lang) {
+        APP_LANGUAGES.find { it.id == state.persisted.lang }?.let { "${it.native} (${it.label})" } ?: state.persisted.lang
+    }
+    SurfaceCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clickable { langExpanded = !langExpanded }
+                    .testTag("settings_lang_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Language, contentDescription = null, tint = CobaltPrimary, modifier = Modifier.size(18.dp))
+                    Column {
+                        Text(copy.language, style = MaterialTheme.typography.titleSmall)
+                        Text(activeLangLabel, style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    }
+                }
+                Icon(
+                    if (langExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (langExpanded) "Collapse languages" else "Expand languages",
+                    tint = semantic.mutedText
+                )
+            }
+            if (langExpanded) {
+                APP_LANGUAGES.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { item ->
+                            val selected = state.persisted.lang == item.id
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) CobaltPrimary else semantic.inputBg,
+                                border = BorderStroke(1.dp, if (selected) CobaltPrimary else semantic.cardBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { viewModel.setLanguage(item.id) }
+                                    .testTag("lang_option_${item.id}")
                             ) {
-                                Text(item.native, style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
-                                Text(item.label, style = MaterialTheme.typography.labelSmall, color = if (selected) Color(0xFFDBEAFE) else semantic.mutedText)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(item.native, style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    Text(item.label, style = MaterialTheme.typography.labelSmall, color = if (selected) Color(0xFFDBEAFE) else semantic.mutedText)
+                                }
                             }
                         }
                     }
@@ -697,7 +868,7 @@ fun SettingsScreen(
         }
     }
 
-    // Theme Mode Selector
+    // 3. Theme Mode Selector
     SurfaceCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(copy.themeMode, style = MaterialTheme.typography.titleSmall)
@@ -731,7 +902,10 @@ fun SettingsScreen(
         }
     }
 
-    // Named Attendance Templates CRUD
+    // 4. Collapsible Named Attendance Templates CRUD (Hidden from normal staff!)
+    if (state.canManage) {
+    var templatesExpanded by remember { mutableStateOf(false) }
+    var showTemplateForm by remember { mutableStateOf(false) }
     var editingTplId by remember { mutableStateOf<String?>(null) }
     var tplName by remember { mutableStateOf("") }
     var shiftStart by remember { mutableStateOf("09:00") }
@@ -744,114 +918,310 @@ fun SettingsScreen(
 
     SurfaceCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.Layers, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(18.dp))
-                Text(copy.attendanceTemplates, style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clickable { templatesExpanded = !templatesExpanded }
+                    .testTag("settings_templates_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Layers, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(18.dp))
+                    Column {
+                        Text(copy.attendanceTemplates, style = MaterialTheme.typography.titleSmall)
+                        Text("${state.activeCompany.templates.size} templates • Tap to manage", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (templatesExpanded && state.canManage) {
+                        IconButton(
+                            onClick = {
+                                editingTplId = null
+                                tplName = ""
+                                shiftStart = "09:00"
+                                shiftEnd = "18:00"
+                                autoPresent = false
+                                autoAbsent = false
+                                locationBased = true
+                                trackInOut = true
+                                allowPrev = true
+                                showTemplateForm = true
+                            },
+                            modifier = Modifier.testTag("add_template_icon_btn")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add new template", tint = IndigoAccent)
+                        }
+                    }
+                    Icon(
+                        if (templatesExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (templatesExpanded) "Collapse templates" else "Expand templates",
+                        tint = semantic.mutedText
+                    )
+                }
             }
 
-            state.activeCompany.templates.forEach { tpl ->
-                val isSelected = state.activeCompany.activeTemplateId == tpl.id
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) CobaltPrimary.copy(alpha = 0.08f) else semantic.inputBg,
-                    border = BorderStroke(1.dp, if (isSelected) CobaltPrimary else semantic.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+            if (templatesExpanded) {
+                if (showTemplateForm && state.canManage) {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    OutlinedTextField(
+                        value = tplName,
+                        onValueChange = { tplName = it },
+                        placeholder = { Text(copy.templateName) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = shiftStart, onValueChange = { shiftStart = it }, label = { Text("Start") }, singleLine = true, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = shiftEnd, onValueChange = { shiftEnd = it }, label = { Text("End") }, singleLine = true, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f))
+                    }
+                    Text(
+                        "${copy.dutyHours}: ${String.format("%.1f", calculateDutyHours(shiftStart, shiftEnd))} hrs",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMono,
+                        color = CobaltPrimary
+                    )
+                    TemplateFlagRow(copy.autoPresent, Icons.Filled.Check, autoPresent) { autoPresent = it }
+                    TemplateFlagRow(copy.autoAbsent, Icons.Filled.Close, autoAbsent) { autoAbsent = it }
+                    TemplateFlagRow(copy.locationBased, Icons.Filled.LocationOn, locationBased) { locationBased = it }
+                    TemplateFlagRow(copy.trackInOut, Icons.Filled.Schedule, trackInOut) { trackInOut = it }
+                    TemplateFlagRow(copy.allowPreviousDays, Icons.Filled.History, allowPrev) { allowPrev = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { showTemplateForm = false; editingTplId = null },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Cancel") }
+                        Button(
+                            onClick = {
+                                if (tplName.isNotBlank()) {
+                                    viewModel.saveTemplate(
+                                        editingTplId,
+                                        AttendanceTemplate(
+                                            id = editingTplId ?: "",
+                                            name = tplName,
+                                            autoPresent = autoPresent,
+                                            autoAbsent = autoAbsent,
+                                            selfieBased = false,
+                                            locationBased = locationBased,
+                                            trackInOut = trackInOut,
+                                            allowPreviousDays = allowPrev,
+                                            shiftStart = shiftStart,
+                                            shiftEnd = shiftEnd
+                                        )
+                                    )
+                                    editingTplId = null
+                                    tplName = ""
+                                    showTemplateForm = false
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = IndigoAccent),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text(if (editingTplId != null) copy.updateTemplate else copy.saveTemplate, fontWeight = FontWeight.Bold) }
+                    }
+                    HorizontalDivider(color = semantic.cardBorder)
+                }
+
+                state.activeCompany.templates.forEach { tpl ->
+                    val isSelected = state.activeCompany.activeTemplateId == tpl.id
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) CobaltPrimary.copy(alpha = 0.08f) else semantic.inputBg,
+                        border = BorderStroke(1.dp, if (isSelected) CobaltPrimary else semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { viewModel.selectActiveTemplate(tpl.id) }
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(tpl.name, style = MaterialTheme.typography.labelLarge)
-                                if (isSelected) Text("• ACTIVE", style = MaterialTheme.typography.labelSmall, color = CobaltPrimary)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { viewModel.selectActiveTemplate(tpl.id) }
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(tpl.name, style = MaterialTheme.typography.labelLarge)
+                                    if (isSelected) Text("• ACTIVE", style = MaterialTheme.typography.labelSmall, color = CobaltPrimary)
+                                }
+                                Text(
+                                    "${tpl.shiftStart}–${tpl.shiftEnd} (${calculateDutyHours(tpl.shiftStart, tpl.shiftEnd)}h)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = JetBrainsMono,
+                                    color = semantic.mutedText
+                                )
                             }
-                            Text(
-                                "${tpl.shiftStart}–${tpl.shiftEnd} (${calculateDutyHours(tpl.shiftStart, tpl.shiftEnd)}h)",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = JetBrainsMono,
-                                color = semantic.mutedText
-                            )
-                        }
-                        if (state.canManage) {
-                            IconButton(onClick = {
-                                editingTplId = tpl.id
-                                tplName = tpl.name
-                                shiftStart = tpl.shiftStart
-                                shiftEnd = tpl.shiftEnd
-                                autoPresent = tpl.autoPresent
-                                autoAbsent = tpl.autoAbsent
-                                locationBased = tpl.locationBased
-                                trackInOut = tpl.trackInOut
-                                allowPrev = tpl.allowPreviousDays
-                            }) { Icon(Icons.Filled.Edit, contentDescription = "Edit template", tint = CobaltPrimary, modifier = Modifier.size(16.dp)) }
-                            if (state.activeCompany.templates.size > 1) {
-                                IconButton(onClick = { viewModel.deleteTemplate(tpl) }) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "Delete template", tint = RoseAbsent, modifier = Modifier.size(16.dp))
+                            if (state.canManage) {
+                                IconButton(onClick = {
+                                    editingTplId = tpl.id
+                                    tplName = tpl.name
+                                    shiftStart = tpl.shiftStart
+                                    shiftEnd = tpl.shiftEnd
+                                    autoPresent = tpl.autoPresent
+                                    autoAbsent = tpl.autoAbsent
+                                    locationBased = tpl.locationBased
+                                    trackInOut = tpl.trackInOut
+                                    allowPrev = tpl.allowPreviousDays
+                                    showTemplateForm = true
+                                }) { Icon(Icons.Filled.Edit, contentDescription = "Edit template", tint = CobaltPrimary, modifier = Modifier.size(16.dp)) }
+                                if (state.activeCompany.templates.size > 1) {
+                                    IconButton(onClick = { viewModel.deleteTemplate(tpl) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Delete template", tint = RoseAbsent, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
 
-            if (state.canManage) {
-                HorizontalDivider(color = semantic.cardBorder)
-                OutlinedTextField(
-                    value = tplName,
-                    onValueChange = { tplName = it },
-                    placeholder = { Text(copy.templateName) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = shiftStart, onValueChange = { shiftStart = it }, label = { Text("Start") }, singleLine = true, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = shiftEnd, onValueChange = { shiftEnd = it }, label = { Text("End") }, singleLine = true, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f))
+    // 5. Collapsible Shifts & Operations CRUD (starts minimized + top-right Add icon)
+    var shiftsExpanded by remember { mutableStateOf(false) }
+    var showShiftForm by remember { mutableStateOf(false) }
+    var editingShiftId by remember { mutableStateOf<String?>(null) }
+    var sName by remember { mutableStateOf("") }
+    var sStart by remember { mutableStateOf("09:00") }
+    var sEnd by remember { mutableStateOf("18:00") }
+
+    SurfaceCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clickable { shiftsExpanded = !shiftsExpanded }
+                    .testTag("settings_shifts_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Schedule, contentDescription = null, tint = EmeraldPresent, modifier = Modifier.size(18.dp))
+                    Column {
+                        Text("Shifts & Operations", style = MaterialTheme.typography.titleSmall)
+                        Text("${state.activeCompany.shiftPresets.size} shifts configured", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    }
                 }
-                Text(
-                    "${copy.dutyHours}: ${String.format("%.1f", calculateDutyHours(shiftStart, shiftEnd))} hrs",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = JetBrainsMono,
-                    color = CobaltPrimary
-                )
-
-                TemplateFlagRow(copy.autoPresent, Icons.Filled.Check, autoPresent) { autoPresent = it }
-                TemplateFlagRow(copy.autoAbsent, Icons.Filled.Close, autoAbsent) { autoAbsent = it }
-                TemplateFlagRow(copy.locationBased, Icons.Filled.LocationOn, locationBased) { locationBased = it }
-                TemplateFlagRow(copy.trackInOut, Icons.Filled.Schedule, trackInOut) { trackInOut = it }
-                TemplateFlagRow(copy.allowPreviousDays, Icons.Filled.History, allowPrev) { allowPrev = it }
-
-                Button(
-                    onClick = {
-                        if (tplName.isNotBlank()) {
-                            viewModel.saveTemplate(
-                                editingTplId,
-                                AttendanceTemplate(
-                                    id = editingTplId ?: "",
-                                    name = tplName,
-                                    autoPresent = autoPresent,
-                                    autoAbsent = autoAbsent,
-                                    selfieBased = false,
-                                    locationBased = locationBased,
-                                    trackInOut = trackInOut,
-                                    allowPreviousDays = allowPrev,
-                                    shiftStart = shiftStart,
-                                    shiftEnd = shiftEnd
-                                )
-                            )
-                            editingTplId = null
-                            tplName = ""
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (shiftsExpanded && state.canManage) {
+                        IconButton(
+                            onClick = {
+                                editingShiftId = null
+                                sName = ""
+                                sStart = "09:00"
+                                sEnd = "18:00"
+                                showShiftForm = true
+                            },
+                            modifier = Modifier.testTag("add_shift_icon_btn")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add shift", tint = EmeraldPresent)
                         }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = IndigoAccent),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text(if (editingTplId != null) copy.updateTemplate else copy.saveTemplate, fontWeight = FontWeight.Bold) }
+                    }
+                    Icon(
+                        if (shiftsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (shiftsExpanded) "Collapse shifts" else "Expand shifts",
+                        tint = semantic.mutedText
+                    )
+                }
+            }
+
+            if (shiftsExpanded) {
+                if (showShiftForm && state.canManage) {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    OutlinedTextField(value = sName, onValueChange = { sName = it }, label = { Text("Shift Name (e.g. Morning)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = sStart, onValueChange = { sStart = it }, label = { Text("Start (HH:mm)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = sEnd, onValueChange = { sEnd = it }, label = { Text("End (HH:mm)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { showShiftForm = false; editingShiftId = null }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(48.dp)) { Text("Cancel") }
+                        Button(
+                            onClick = {
+                                if (sName.isNotBlank()) {
+                                    viewModel.saveShiftPreset(editingShiftId, ShiftPreset(editingShiftId ?: "", sName, sStart, sEnd))
+                                    showShiftForm = false
+                                    editingShiftId = null
+                                    sName = ""
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPresent),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Save Shift", fontWeight = FontWeight.Bold, color = Color.White) }
+                    }
+                    HorizontalDivider(color = semantic.cardBorder)
+                }
+
+                state.activeCompany.shiftPresets.forEach { sh ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semantic.inputBg,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(sh.name, style = MaterialTheme.typography.labelLarge)
+                                Text("${sh.startTime}–${sh.endTime} (${calculateDutyHours(sh.startTime, sh.endTime)}h)", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMono, color = semantic.mutedText)
+                            }
+                            if (state.canManage) {
+                                IconButton(onClick = {
+                                    editingShiftId = sh.id
+                                    sName = sh.name
+                                    sStart = sh.startTime
+                                    sEnd = sh.endTime
+                                    showShiftForm = true
+                                }) { Icon(Icons.Filled.Edit, contentDescription = "Edit shift", tint = CobaltPrimary, modifier = Modifier.size(16.dp)) }
+                                if (state.activeCompany.shiftPresets.size > 1) {
+                                    IconButton(onClick = { viewModel.deleteShiftPreset(sh) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Delete shift", tint = RoseAbsent, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    } // end if (state.canManage) for Templates & Shifts
+
+    // 6. Discord Webhook Navigation Row (Managers/Admins/Dev — opens full customization page)
+    if (state.canManage) {
+        val dw = state.activeCompany.discordWebhook
+        SurfaceCard(
+            modifier = Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .clickable { viewModel.navigateTo(AppScreen.DISCORD_WEBHOOK) }
+                .testTag("settings_discord_webhook_row")
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(20.dp))
+                    Column {
+                        Text("Discord Webhook", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (dw.enabled && dw.webhookUrl.isNotBlank()) "Enabled • Tap to customize alerts" else "Off • Tap to configure alerts & toggles",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (dw.enabled && dw.webhookUrl.isNotBlank()) EmeraldPresent else semantic.mutedText
+                        )
+                    }
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open Discord Webhook settings", tint = semantic.mutedText)
             }
         }
     }
@@ -960,8 +1330,8 @@ fun SettingsScreen(
                 selectedCompanyForManage = null
                 viewModel.selectCompany(freshComp.id)
             },
-            onSaveEdit = { newName, newLoc, newShifts ->
-                viewModel.updateCompanyDetails(freshComp.id, newName, newLoc, newShifts) {
+            onSaveEdit = { newName, newLoc, newShifts, lat, lng, radius ->
+                viewModel.updateCompanyDetails(freshComp.id, newName, newLoc, newShifts, lat, lng, radius) {
                     selectedCompanyForManage = null
                 }
             },
@@ -1003,14 +1373,19 @@ private fun CompanyManageDialog(
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
-    onSaveEdit: (String, String, String) -> Unit,
+    onSaveEdit: (String, String, String, Double?, Double?, Int?) -> Unit,
     onConfirmDelete: () -> Unit
 ) {
     val semantic = LocalSemanticColors.current
+    val context = LocalContext.current
     var editMode by remember(company.id) { mutableStateOf(false) }
     var nameInput by remember(company.id) { mutableStateOf(company.name) }
     var locInput by remember(company.id) { mutableStateOf(company.location) }
     var shiftsInput by remember(company.id) { mutableStateOf(company.shifts) }
+    var latInput by remember(company.id) { mutableStateOf(company.geoFence.lat.toString()) }
+    var lngInput by remember(company.id) { mutableStateOf(company.geoFence.lng.toString()) }
+    var radiusInput by remember(company.id) { mutableStateOf(company.geoFence.radiusMeters.toString()) }
+    var gpsMsg by remember { mutableStateOf("") }
     var showDeleteCountdown by remember { mutableStateOf(false) }
 
     Dialog(
@@ -1124,6 +1499,60 @@ private fun CompanyManageDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text("Site Geo-Fence Coordinates", style = MaterialTheme.typography.labelLarge, color = CobaltPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = latInput,
+                            onValueChange = { latInput = it },
+                            label = { Text("Lat") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = lngInput,
+                            onValueChange = { lngInput = it },
+                            label = { Text("Lng") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = radiusInput,
+                            onValueChange = { radiusInput = it.filter { c -> c.isDigit() } },
+                            label = { Text("Radius(m)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(0.9f)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            gpsMsg = "Fetching GPS..."
+                            readCurrentGpsLocation(
+                                context = context,
+                                onResult = { lat, lng ->
+                                    latInput = lat.toString()
+                                    lngInput = lng.toString()
+                                    gpsMsg = "GPS fetched: $lat, $lng"
+                                },
+                                onError = { gpsMsg = it }
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, EmeraldPresent.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, tint = EmeraldPresent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Use Live GPS Location", color = EmeraldPresent, fontWeight = FontWeight.Bold)
+                    }
+                    if (gpsMsg.isNotBlank()) {
+                        Text(gpsMsg, style = MaterialTheme.typography.labelSmall, color = CobaltPrimary)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { editMode = false },
@@ -1131,7 +1560,16 @@ private fun CompanyManageDialog(
                             modifier = Modifier.weight(1f).height(48.dp)
                         ) { Text("Cancel") }
                         Button(
-                            onClick = { onSaveEdit(nameInput, locInput, shiftsInput) },
+                            onClick = {
+                                onSaveEdit(
+                                    nameInput,
+                                    locInput,
+                                    shiftsInput,
+                                    latInput.toDoubleOrNull(),
+                                    lngInput.toDoubleOrNull(),
+                                    radiusInput.toIntOrNull()
+                                )
+                            },
                             enabled = !isBusy && nameInput.isNotBlank(),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
@@ -1393,12 +1831,137 @@ fun ReportsScreen(state: FactoryHazriUiState, copy: AppCopy, viewModel: FactoryH
 }
 
 @Composable
-fun ManageWorkScreen(state: FactoryHazriUiState) {
-    SurfaceCard {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Shifts & Operations", style = MaterialTheme.typography.titleMedium)
-            Text(state.activeCompany.shifts, style = MaterialTheme.typography.bodyMedium, color = LocalSemanticColors.current.mutedText)
-            Text("Active Template: ${state.activeTemplate?.name ?: "Default"}", style = MaterialTheme.typography.labelMedium, color = CobaltPrimary)
+fun ManageWorkScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
+    val semantic = LocalSemanticColors.current
+    var activeTab by remember { mutableStateOf("today") }
+    var titleInput by remember { mutableStateOf("") }
+    var noteInput by remember { mutableStateOf("") }
+
+    val showPendingTab = state.canManage
+    val tasks = remember(state.activeCompany.workTasks, activeTab, showPendingTab) {
+        if (showPendingTab && activeTab == "pending") {
+            state.activeCompany.workTasks.filter { it.isPendingJob }
+        } else {
+            state.activeCompany.workTasks.filter { !it.isPendingJob }
+        }
+    }
+
+    if (showPendingTab) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf("today" to "Today's Work", "pending" to "Pending Jobs").forEach { (id, label) ->
+                val selected = activeTab == id
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) CobaltPrimary else semantic.cardBg,
+                    border = BorderStroke(1.dp, if (selected) CobaltPrimary else semantic.cardBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { activeTab = id }
+                        .testTag("work_tab_$id")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+    } else {
+        SurfaceCard {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Work", style = MaterialTheme.typography.titleMedium)
+                Text("Tasks assigned by your Admin", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+            }
+        }
+    }
+
+    if (state.canManage) {
+        SurfaceCard {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (activeTab == "pending") "Add Pending Job (Admin/Mod Only)" else "Add Today's Work",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                OutlinedTextField(
+                    value = titleInput,
+                    onValueChange = { titleInput = it },
+                    placeholder = { Text(if (activeTab == "pending") "Pending job title..." else "Work to complete today...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = noteInput,
+                    onValueChange = { noteInput = it },
+                    placeholder = { Text("Details / machine / notes (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        if (titleInput.isNotBlank()) {
+                            viewModel.addWorkTask(titleInput, noteInput, isPendingJob = activeTab == "pending")
+                            titleInput = ""
+                            noteInput = ""
+                        }
+                    },
+                    enabled = titleInput.isNotBlank() && !state.isSyncBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (activeTab == "pending") AmberHalf else CobaltPrimary),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (activeTab == "pending") "Save Pending Job" else "Save Today's Work", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        }
+    }
+
+    if (tasks.isEmpty()) {
+        SurfaceCard {
+            Box(modifier = Modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    if (activeTab == "pending") "No pending jobs." else "No work items added for today.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.mutedText
+                )
+            }
+        }
+    } else {
+        tasks.forEach { task ->
+            SurfaceCard {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.canManage) {
+                        Checkbox(
+                            checked = task.done,
+                            onCheckedChange = { viewModel.toggleWorkTaskDone(task.id) }
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            task.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (task.done) semantic.mutedText else MaterialTheme.colorScheme.onSurface
+                        )
+                        if (task.note.isNotBlank()) {
+                            Text(task.note, style = MaterialTheme.typography.bodySmall, color = semantic.mutedText)
+                        }
+                        Text("${task.date} • By ${task.createdBy}", style = MaterialTheme.typography.labelSmall, color = CobaltPrimary)
+                    }
+                    if (state.canManage) {
+                        IconButton(onClick = { viewModel.deleteWorkTask(task.id) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Delete work", tint = RoseAbsent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1406,36 +1969,55 @@ fun ManageWorkScreen(state: FactoryHazriUiState) {
 @Composable
 fun BroadcastScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
     val semantic = LocalSemanticColors.current
+    val context = LocalContext.current
     var msg by remember { mutableStateOf("") }
-    SurfaceCard {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = msg,
-                onValueChange = { msg = it },
-                placeholder = { Text("Broadcast message to plant staff...") },
-                minLines = 3,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                onClick = {
-                    if (msg.isNotBlank()) {
-                        viewModel.sendBroadcast(msg)
-                        msg = ""
-                    }
-                },
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PinkBroadcast),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) { Text("Send Broadcast", fontWeight = FontWeight.Bold) }
+    if (state.canManage) {
+        SurfaceCard {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = msg,
+                    onValueChange = { msg = it },
+                    placeholder = { Text("Broadcast message to plant staff...") },
+                    minLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        if (msg.isNotBlank()) {
+                            viewModel.sendBroadcast(context, msg)
+                            msg = ""
+                        }
+                    },
+                    enabled = msg.isNotBlank() && !state.isSyncBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PinkBroadcast),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) { Text("Send Broadcast", fontWeight = FontWeight.Bold, color = Color.White) }
+            }
         }
     }
 
-    state.persisted.broadcasts.forEach { b ->
+    val list = state.activeCompany.broadcasts
+    Text(
+        text = "Broadcast History (${list.size})",
+        style = MaterialTheme.typography.labelLarge,
+        color = semantic.mutedText,
+        modifier = Modifier.padding(top = 4.dp)
+    )
+    if (list.isEmpty()) {
         SurfaceCard {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(b.text, style = MaterialTheme.typography.bodyMedium)
-                Text("By ${b.by} • ${b.time}", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+            Box(modifier = Modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("No broadcast messages yet.", style = MaterialTheme.typography.bodySmall, color = semantic.mutedText)
+            }
+        }
+    } else {
+        list.forEach { b ->
+            SurfaceCard {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(b.text, style = MaterialTheme.typography.bodyMedium)
+                    Text("By ${b.by} • ${b.time}", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                }
             }
         }
     }
@@ -1444,11 +2026,95 @@ fun BroadcastScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel
 @Composable
 fun ApprovalsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
     val semantic = LocalSemanticColors.current
-    val list = state.activeCompany.approvals
+    val isManager = state.canManage
+    val myStaffId = state.currentSelfStaff?.id ?: state.persisted.authUid
+
+    if (!isManager) {
+        var reqType by remember { mutableStateOf("Advance") }
+        var amountOrDays by remember { mutableStateOf("") }
+        var reqDate by remember { mutableStateOf(getTodayIso()) }
+        var note by remember { mutableStateOf("") }
+
+        SurfaceCard {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Submit Request", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Advance", "Leave").forEach { t ->
+                        val selected = reqType == t
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) CobaltPrimary else semantic.inputBg,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { reqType = t; amountOrDays = "" }
+                                .testTag("approval_type_$t")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(t, fontWeight = FontWeight.Bold, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = amountOrDays,
+                    onValueChange = { amountOrDays = it },
+                    label = { Text(if (reqType == "Advance") "Advance Amount (₹) *" else "Leave Days / Reason *") },
+                    singleLine = true,
+                    keyboardOptions = if (reqType == "Advance") KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = reqDate,
+                    onValueChange = { reqDate = it },
+                    label = { Text("Date (YYYY-MM-DD)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Note (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        viewModel.submitStaffApprovalRequest(reqType, amountOrDays, reqDate, note) {
+                            amountOrDays = ""
+                            note = ""
+                        }
+                    },
+                    enabled = amountOrDays.isNotBlank() && !state.isSyncBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPresent),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) { Text("Send $reqType Request", fontWeight = FontWeight.Bold, color = Color.White) }
+            }
+        }
+    }
+
+    val list = if (isManager) {
+        state.activeCompany.approvals
+    } else {
+        // Strict isolation: normal staff ONLY see their own requests
+        state.activeCompany.approvals.filter {
+            it.staffId == myStaffId || (state.persisted.authUid.isNotBlank() && it.staffId == state.persisted.authUid)
+        }
+    }
+
     if (list.isEmpty()) {
         SurfaceCard {
             Box(modifier = Modifier.padding(28.dp), contentAlignment = Alignment.Center) {
-                Text("No pending approvals.", style = MaterialTheme.typography.bodySmall, color = semantic.mutedText)
+                Text(
+                    if (isManager) "No pending approvals." else "You haven't submitted any requests yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.mutedText
+                )
             }
         }
     } else {
@@ -1468,10 +2134,13 @@ fun ApprovalsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel
                         )
                     }
                     Text("${ap.type}: ${ap.amount}", style = MaterialTheme.typography.bodyMedium, color = CobaltPrimary)
+                    if (ap.date.isNotBlank()) {
+                        Text("Date: ${ap.date}", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    }
                     if (ap.note.isNotBlank()) {
                         Text(ap.note, style = MaterialTheme.typography.bodySmall, color = semantic.mutedText)
                     }
-                    if (ap.status == "Pending") {
+                    if (isManager && ap.status == "Pending") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { viewModel.decideApproval(ap.id, "Approved") },
@@ -1490,5 +2159,112 @@ fun ApprovalsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel
                 }
             }
         }
+    }
+}
+
+@Composable
+fun DiscordWebhookScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
+    val semantic = LocalSemanticColors.current
+    val initial = state.activeCompany.discordWebhook
+    var enabled by remember(initial) { mutableStateOf(initial.enabled) }
+    var webhookUrl by remember(initial) { mutableStateOf(initial.webhookUrl.ifBlank { state.persisted.discordWebhookUrl }) }
+    var notifyAttendance by remember(initial) { mutableStateOf(initial.notifyAttendance) }
+    var notifyGeoFence by remember(initial) { mutableStateOf(initial.notifyGeoFence) }
+    var notifyApprovals by remember(initial) { mutableStateOf(initial.notifyApprovals) }
+    var notifyBroadcasts by remember(initial) { mutableStateOf(initial.notifyBroadcasts) }
+    var notifyStaffChanges by remember(initial) { mutableStateOf(initial.notifyStaffChanges) }
+    var notifyWorkTasks by remember(initial) { mutableStateOf(initial.notifyWorkTasks) }
+    var includeActorName by remember(initial) { mutableStateOf(initial.includeActorName) }
+    var includeTimestamp by remember(initial) { mutableStateOf(initial.includeTimestamp) }
+
+    SurfaceCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = IndigoAccent)
+                    Column {
+                        Text("Discord Webhook", style = MaterialTheme.typography.titleMedium)
+                        Text("Send live plant alerts to your Discord channel", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    }
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { enabled = it },
+                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPresent)
+                )
+            }
+
+            OutlinedTextField(
+                value = webhookUrl,
+                onValueChange = { webhookUrl = it },
+                label = { Text("Webhook URL") },
+                placeholder = { Text("https://discord.com/api/webhooks/...") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("webhook_page_url_input")
+            )
+        }
+    }
+
+    SurfaceCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Event Alert Toggles", style = MaterialTheme.typography.titleSmall)
+            Text("Choose which events trigger a Discord alert", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+            HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
+            TemplateFlagRow("Attendance Changes (P/H/D/A)", Icons.Filled.Check, notifyAttendance) { notifyAttendance = it }
+            TemplateFlagRow("Geo-Fence Entry / Exit", Icons.Filled.LocationOn, notifyGeoFence) { notifyGeoFence = it }
+            TemplateFlagRow("Leave & Advance Approvals", Icons.Filled.Schedule, notifyApprovals) { notifyApprovals = it }
+            TemplateFlagRow("Plant Broadcast Messages", Icons.Filled.Send, notifyBroadcasts) { notifyBroadcasts = it }
+            TemplateFlagRow("Staff Added / Updated", Icons.Filled.PersonAdd, notifyStaffChanges) { notifyStaffChanges = it }
+            TemplateFlagRow("Work & Pending Jobs", Icons.Filled.Layers, notifyWorkTasks) { notifyWorkTasks = it }
+            HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
+            Text("Message Formatting", style = MaterialTheme.typography.titleSmall)
+            TemplateFlagRow("Include Actor Name", Icons.Filled.Edit, includeActorName) { includeActorName = it }
+            TemplateFlagRow("Include Date & Time", Icons.Filled.History, includeTimestamp) { includeTimestamp = it }
+        }
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = { viewModel.sendDiscordWebhookTest(overrideUrl = webhookUrl) },
+            enabled = !state.isWebhookBusy && webhookUrl.isNotBlank(),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, IndigoAccent.copy(alpha = 0.65f)),
+            modifier = Modifier.weight(1f).height(48.dp).testTag("webhook_page_test_btn")
+        ) {
+            if (state.isWebhookBusy) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = IndigoAccent)
+            } else {
+                Icon(Icons.Filled.Send, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Send Test", color = IndigoAccent, fontWeight = FontWeight.Bold)
+            }
+        }
+        Button(
+            onClick = {
+                viewModel.saveDiscordWebhookConfig(
+                    DiscordWebhookConfig(
+                        enabled = enabled,
+                        webhookUrl = webhookUrl,
+                        notifyAttendance = notifyAttendance,
+                        notifyGeoFence = notifyGeoFence,
+                        notifyApprovals = notifyApprovals,
+                        notifyBroadcasts = notifyBroadcasts,
+                        notifyStaffChanges = notifyStaffChanges,
+                        notifyWorkTasks = notifyWorkTasks,
+                        includeActorName = includeActorName,
+                        includeTimestamp = includeTimestamp
+                    )
+                )
+            },
+            enabled = !state.isSyncBusy,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+            modifier = Modifier.weight(1f).height(48.dp).testTag("webhook_page_save_btn")
+        ) { Text("Save Settings", color = Color.White, fontWeight = FontWeight.Bold) }
     }
 }
