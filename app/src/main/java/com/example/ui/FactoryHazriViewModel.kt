@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -70,14 +72,20 @@ import com.example.ui.localization.copyForLanguage
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.roundToInt
 
 data class AttDetailModalState(
@@ -161,6 +169,11 @@ data class FactoryHazriUiState(
     val appUpdateInfo: AppUpdateInfo? = null,
     val isUpdateBusy: Boolean = false,
     val updateStatus: String = "",
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Float = 0f,
+    val updateDownloadedBytes: Long = 0L,
+    val updateTotalBytes: Long = -1L,
+    val downloadedUpdateApkPath: String = "",
     val lastGeoDistanceMeters: Int? = null,
     val lastGeoStatusText: String = "",
     val isInsideGeoFence: Boolean = false
@@ -2604,15 +2617,238 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    private var updateDownloadJob: Job? = null
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _uiState.update {
+            it.copy(
+                isDownloadingUpdate = false,
+                updateDownloadProgress = 0f,
+                updateDownloadedBytes = 0L,
+                updateTotalBytes = -1L,
+                updateStatus = "Download cancelled."
+            )
+        }
+    }
+
     fun openUpdateDownload(context: Context, url: String) {
-        if (url.isBlank()) return
+        val ver = _uiState.value.appUpdateInfo?.versionName ?: "latest"
+        downloadAndInstallUpdate(context, url, ver)
+    }
+
+    fun downloadAndInstallUpdate(context: Context, url: String, versionName: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank() || (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://"))) {
+            _uiState.update { it.copy(updateStatus = "Invalid APK download URL.") }
+            showToast("Invalid APK link")
+            return
+        }
+        if (!NetworkMonitor.isOnline(context)) {
+            _uiState.update { it.copy(updateStatus = "No Internet connection. Cannot download update.") }
+            showToast("No Internet")
+            return
+        }
+        if (_uiState.value.isDownloadingUpdate) return
+
+        val appCtx = context.applicationContext
+        val safeVer = versionName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
+        _uiState.update {
+            it.copy(
+                isDownloadingUpdate = true,
+                updateDownloadProgress = 0f,
+                updateDownloadedBytes = 0L,
+                updateTotalBytes = -1L,
+                downloadedUpdateApkPath = "",
+                updateStatus = "Connecting to download server..."
+            )
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch(Dispatchers.IO) {
+            val updatesDir = File(appCtx.cacheDir, "updates").apply { mkdirs() }
+            // Remove older cached update APKs to keep storage clean
+            updatesDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
+            val partFile = File(updatesDir, "FactoryHazri-v$safeVer.apk.part")
+            val apkFile = File(updatesDir, "FactoryHazri-v$safeVer.apk")
+            var conn: HttpURLConnection? = null
+            try {
+                // Manually follow up to 8 redirects (handles GitHub Releases 302 -> objects.githubusercontent.com)
+                var currentUrl = cleanUrl
+                var redirects = 0
+                while (true) {
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        instanceFollowRedirects = false
+                        connectTimeout = 20000
+                        readTimeout = 30000
+                        setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                        setRequestProperty("User-Agent", "FactoryHazri-Android/${BuildConfig.VERSION_NAME}")
+                    }
+                    val code = conn.responseCode
+                    if (code in listOf(
+                            HttpURLConnection.HTTP_MOVED_PERM,
+                            HttpURLConnection.HTTP_MOVED_TEMP,
+                            HttpURLConnection.HTTP_SEE_OTHER,
+                            307,
+                            308
+                        )
+                    ) {
+                        val location = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        if (location.isNullOrBlank() || redirects >= 8) {
+                            throw IllegalStateException("Too many redirects or missing Location header (HTTP $code)")
+                        }
+                        currentUrl = URL(URL(currentUrl), location).toString()
+                        redirects++
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        throw IllegalStateException("Download failed (HTTP $code)")
+                    }
+                    break
+                }
+
+                val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
+                _uiState.update {
+                    it.copy(
+                        updateTotalBytes = totalBytes,
+                        updateDownloadProgress = if (totalBytes > 0L) 0f else -1f,
+                        updateStatus = "Downloading v$safeVer..."
+                    )
+                }
+
+                var downloaded = 0L
+                var lastEmit = 0L
+                conn.inputStream.use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            if (!isActive) throw kotlinx.coroutines.CancellationException("Cancelled")
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= 80L) {
+                                lastEmit = now
+                                val progress = if (totalBytes > 0L) {
+                                    (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    -1f
+                                }
+                                val mbDown = String.format("%.1f", downloaded / (1024.0 * 1024.0))
+                                val statusText = if (totalBytes > 0L) {
+                                    val pct = (progress * 100f).toInt()
+                                    val mbTotal = String.format("%.1f", totalBytes / (1024.0 * 1024.0))
+                                    "Downloading v$safeVer... $pct% ($mbDown / $mbTotal MB)"
+                                } else {
+                                    "Downloading v$safeVer... $mbDown MB"
+                                }
+                                _uiState.update {
+                                    it.copy(
+                                        updateDownloadedBytes = downloaded,
+                                        updateDownloadProgress = progress,
+                                        updateStatus = statusText
+                                    )
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                // Sanity check: valid APKs are ZIP archives starting with "PK"
+                if (partFile.length() < 1024L) {
+                    throw IllegalStateException("Downloaded file is too small (${partFile.length()} bytes). Check the APK link.")
+                }
+                val header = ByteArray(2)
+                FileInputStream(partFile).use { it.read(header) }
+                if (header[0] != 'P'.code.toByte() || header[1] != 'K'.code.toByte()) {
+                    throw IllegalStateException("Downloaded file is not a valid APK (maybe a webpage/redirect error).")
+                }
+
+                if (apkFile.exists()) apkFile.delete()
+                if (!partFile.renameTo(apkFile)) {
+                    partFile.copyTo(apkFile, overwrite = true)
+                    partFile.delete()
+                }
+
+                val mbDone = String.format("%.1f", apkFile.length() / (1024.0 * 1024.0))
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateDownloadProgress = 1f,
+                        updateDownloadedBytes = apkFile.length(),
+                        updateTotalBytes = apkFile.length(),
+                        downloadedUpdateApkPath = apkFile.absolutePath,
+                        updateStatus = "Downloaded v$safeVer ($mbDone MB). Launching installer..."
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    installDownloadedApk(context, apkFile)
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                runCatching { partFile.delete() }
+            } catch (e: Exception) {
+                runCatching { partFile.delete() }
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateDownloadProgress = 0f,
+                        updateStatus = "Update download failed: ${e.message ?: "Unknown error"}"
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    showToast("Download failed!")
+                }
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
+        }
+    }
+
+    fun installDownloadedApk(context: Context, apkFile: File) {
+        if (!apkFile.exists()) {
+            _uiState.update {
+                it.copy(
+                    downloadedUpdateApkPath = "",
+                    updateStatus = "Downloaded APK not found. Please download again."
+                )
+            }
+            return
+        }
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(permIntent)
+                _uiState.update {
+                    it.copy(updateStatus = "Allow 'Install unknown apps' for Factory Hazri, then tap Install APK.")
+                }
+                showToast("Enable 'Install unknown apps'")
+                return
+            }
+            val apkUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            showToast("Could not open download link")
+            context.startActivity(installIntent)
+            _uiState.update { it.copy(updateStatus = "Installer opened. Tap 'Update' to finish.") }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(updateStatus = "Could not launch installer: ${e.message ?: "Error"}") }
+            showToast("Installer failed")
         }
     }
 

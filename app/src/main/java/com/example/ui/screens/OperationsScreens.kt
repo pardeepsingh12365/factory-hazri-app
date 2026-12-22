@@ -57,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -728,7 +729,7 @@ fun SettingsScreen(
     // 1. TOP App Update Card
     var showDevPublishUpdate by remember { mutableStateOf(false) }
     var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
-    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.02") }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.3") }
     var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
     var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
 
@@ -748,7 +749,7 @@ fun SettingsScreen(
                 }
                 Button(
                     onClick = { viewModel.checkForAppUpdate() },
-                    enabled = !state.isUpdateBusy,
+                    enabled = !state.isUpdateBusy && !state.isDownloadingUpdate,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
                     modifier = Modifier.height(48.dp).testTag("settings_check_update_btn")
@@ -763,20 +764,66 @@ fun SettingsScreen(
             if (state.updateStatus.isNotBlank()) {
                 Text(state.updateStatus, style = MaterialTheme.typography.bodySmall, color = CobaltPrimary)
             }
+            if (state.isDownloadingUpdate) {
+                if (state.updateDownloadProgress >= 0f) {
+                    LinearProgressIndicator(
+                        progress = { state.updateDownloadProgress.coerceIn(0f, 1f) },
+                        color = EmeraldPresent,
+                        trackColor = EmeraldPresent.copy(alpha = 0.2f),
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).testTag("update_download_progress")
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = EmeraldPresent,
+                        trackColor = EmeraldPresent.copy(alpha = 0.2f),
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).testTag("update_download_progress")
+                    )
+                }
+                OutlinedButton(
+                    onClick = { viewModel.cancelUpdateDownload() },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("update_cancel_btn")
+                ) {
+                    Text("Cancel Download", fontWeight = FontWeight.Bold, color = RoseAbsent)
+                }
+            }
             val latest = state.appUpdateInfo
-            if (latest != null && latest.downloadUrl.isNotBlank() && latest.versionCode > BuildConfig.VERSION_CODE) {
+            val downloadedFile = remember(state.downloadedUpdateApkPath) {
+                state.downloadedUpdateApkPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() }
+            }
+            if (!state.isDownloadingUpdate && downloadedFile != null) {
+                Button(
+                    onClick = { viewModel.installDownloadedApk(context, downloadedFile) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = IndigoAccent),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("update_install_btn")
+                ) {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (latest != null) "Install v${latest.versionName} Now" else "Install Downloaded APK",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+            if (!state.isDownloadingUpdate && latest != null && latest.downloadUrl.isNotBlank() && latest.versionCode > BuildConfig.VERSION_CODE) {
                 if (latest.releaseNotes.isNotBlank()) {
                     Text(latest.releaseNotes, style = MaterialTheme.typography.bodySmall, color = semantic.mutedText)
                 }
                 Button(
-                    onClick = { viewModel.openUpdateDownload(context, latest.downloadUrl) },
+                    onClick = { viewModel.downloadAndInstallUpdate(context, latest.downloadUrl, latest.versionName) },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPresent),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("update_download_btn")
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Download v${latest.versionName}", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        if (downloadedFile != null) "Re-download v${latest.versionName}" else "Download & Install v${latest.versionName}",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
                 }
             }
             if (state.isOwnerAdmin) {
