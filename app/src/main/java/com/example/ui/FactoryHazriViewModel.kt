@@ -2581,7 +2581,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
 
     fun publishAppUpdate(versionCode: Int, versionName: String, downloadUrl: String, releaseNotes: String) {
         val s = _uiState.value
-        if (!s.isOwnerAdmin) {
+        if (!s.isDevRole) {
             showToast("Developer only")
             return
         }
@@ -2929,7 +2929,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
     fun lockDevConsole() = updateMemoryState { it.copy(devUnlocked = false) }
 
     fun unlockDevWithPin(pin: String): Boolean {
-        if (!_uiState.value.isOwnerAdmin) {
+        if (!_uiState.value.isDevRole) {
             showToast("Access denied")
             return false
         }

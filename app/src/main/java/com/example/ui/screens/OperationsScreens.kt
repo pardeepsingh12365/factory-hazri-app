@@ -728,8 +728,11 @@ fun SettingsScreen(
 
     // 1. TOP App Update Card
     var showDevPublishUpdate by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isDevRole) {
+        if (!state.isDevRole) showDevPublishUpdate = false
+    }
     var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
-    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.4") }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.5") }
     var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
     var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
 
@@ -826,8 +829,11 @@ fun SettingsScreen(
                     )
                 }
             }
-            if (state.isOwnerAdmin) {
-                TextButton(onClick = { showDevPublishUpdate = !showDevPublishUpdate }) {
+            if (state.isDevRole) {
+                TextButton(
+                    onClick = { showDevPublishUpdate = !showDevPublishUpdate },
+                    modifier = Modifier.testTag("dev_publish_update_toggle")
+                ) {
                     Text(if (showDevPublishUpdate) "Hide Developer Update Publisher" else "Developer: Publish Latest APK Link")
                 }
                 if (showDevPublishUpdate) {
@@ -843,11 +849,11 @@ fun SettingsScreen(
                     )
                     OutlinedTextField(value = pubNotes, onValueChange = { pubNotes = it }, label = { Text("Release Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Button(
-                        onClick = { viewModel.publishAppUpdate(pubCode.toIntOrNull() ?: 2, pubName, pubUrl, pubNotes) },
+                        onClick = { viewModel.publishAppUpdate(pubCode.toIntOrNull() ?: (BuildConfig.VERSION_CODE + 1), pubName, pubUrl, pubNotes) },
                         enabled = !state.isUpdateBusy && pubUrl.startsWith("http"),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = IndigoAccent),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("dev_publish_update_save_btn")
                     ) { Text("Save Update Info to Cloud", fontWeight = FontWeight.Bold, color = Color.White) }
                 }
             }
