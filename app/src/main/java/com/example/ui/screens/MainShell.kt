@@ -458,7 +458,7 @@ fun MainAppShell(
                                 )
                             }
 
-                            androidx.compose.animation.AnimatedVisibility(visible = state.cloudError.isNotBlank()) {
+                            androidx.compose.animation.AnimatedVisibility(visible = state.isDevRole && state.cloudError.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = RoseAbsent.copy(alpha = 0.14f),
@@ -486,7 +486,7 @@ fun MainAppShell(
                                 }
                             }
 
-                            androidx.compose.animation.AnimatedVisibility(visible = state.cloudStatus.isNotBlank()) {
+                            androidx.compose.animation.AnimatedVisibility(visible = state.isDevRole && state.cloudStatus.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = EmeraldPresent.copy(alpha = 0.12f),

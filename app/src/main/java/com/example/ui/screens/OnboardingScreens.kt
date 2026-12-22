@@ -743,7 +743,7 @@ private fun VerifyProfileSection(
                 }
             }
 
-            AnimatedVisibility(visible = state.cloudError.isNotBlank()) {
+            AnimatedVisibility(visible = state.cloudError.isNotBlank() && (state.isDevRole || !isRawFirebaseLog(state.cloudError))) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = RoseAbsent.copy(alpha = 0.14f),
@@ -762,7 +762,7 @@ private fun VerifyProfileSection(
                 }
             }
 
-            AnimatedVisibility(visible = state.cloudStatus.isNotBlank()) {
+            AnimatedVisibility(visible = state.isDevRole && state.cloudStatus.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = EmeraldPresent.copy(alpha = 0.12f),
@@ -881,7 +881,7 @@ private fun CreateCompanySection(
                 color = semantic.mutedText
             )
 
-            AnimatedVisibility(visible = state.cloudError.isNotBlank()) {
+            AnimatedVisibility(visible = state.cloudError.isNotBlank() && (state.isDevRole || !isRawFirebaseLog(state.cloudError))) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = RoseAbsent.copy(alpha = 0.14f),
@@ -1028,7 +1028,7 @@ private fun CompanySelectorSection(
             }
         }
 
-        AnimatedVisibility(visible = state.cloudError.isNotBlank()) {
+        AnimatedVisibility(visible = state.isDevRole && state.cloudError.isNotBlank()) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = RoseAbsent.copy(alpha = 0.14f),
@@ -1163,3 +1163,14 @@ private fun CompanySelectorSection(
         }
     }
 }
+
+private fun isRawFirebaseLog(message: String): Boolean {
+    val lower = message.lowercase()
+    return lower.contains("firestore") ||
+        lower.contains("hazari_companies") ||
+        lower.contains("users/") ||
+        lower.contains("path:") ||
+        lower.contains("field:") ||
+        lower.contains("api key")
+}
+
