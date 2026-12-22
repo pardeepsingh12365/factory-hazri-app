@@ -517,7 +517,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         val s = _uiState.value
         val allowed = when {
             screen == AppScreen.DEV -> s.isDevRole
-            screen == AppScreen.DISCORD_WEBHOOK -> s.canManage
+            screen == AppScreen.DISCORD_WEBHOOK -> !s.isStaffRole && (s.isDevRole || s.isOwnerAdmin || s.activeCompany.roleForUser.equals("Admin", ignoreCase = true))
             s.isStaffRole -> screen in setOf(AppScreen.HOME, AppScreen.SELF, AppScreen.WORK, AppScreen.BROADCAST, AppScreen.APPROVALS, AppScreen.SETTINGS)
             else -> true
         }
@@ -2175,8 +2175,8 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         val s = _uiState.value
         if (!s.canManage || !s.hasActiveCompany || updated.name.isBlank()) return
         val cleanPhone = normalizeMobileDigits(updated.phone)
-        if (cleanPhone.length != 10) {
-            showToast("Enter a valid 10-digit mobile number")
+        if (cleanPhone.isNotEmpty() && cleanPhone.length != 10) {
+            showToast("Enter a valid 10-digit mobile number or leave blank")
             return
         }
         val normalized = updated.copy(

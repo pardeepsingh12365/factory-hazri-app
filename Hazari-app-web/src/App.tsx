@@ -1409,14 +1409,16 @@ export function App() {
           >
             <Building2 className="h-4 w-4 text-brand-600" /> Switch Company
           </button>
-          <a
-            href={DISCORD_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 text-xs font-bold"
-          >
-            Support <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          {isAdmin && (
+            <a
+              href={DISCORD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 text-xs font-bold"
+            >
+              Support <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
           <button
             type="button"
             onClick={handleSignOut}
@@ -1488,14 +1490,16 @@ export function App() {
               >
                 <Building2 className="h-4 w-4 text-brand-600" /> Switch Company
               </button>
-              <a
-                href={DISCORD_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="tap-target w-full flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
-              >
-                Support <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+              {isAdmin && (
+                <a
+                  href={DISCORD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="tap-target w-full flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+                >
+                  Support <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -1693,6 +1697,7 @@ export function App() {
           {screen === 'settings' && (
             <SettingsView
               profile={profile}
+              canAdmin={isAdmin}
               companies={companies}
               activeCompany={activeCompany}
               darkMode={darkMode}
@@ -1703,6 +1708,10 @@ export function App() {
               onUpdateCompany={handleUpdateCompany}
               onDeleteCompany={handleDeleteCompany}
               onSendWebhookTest={async (url) => {
+                if (!isAdmin) {
+                  pushToast('Only admins can configure Discord webhooks.', 'error');
+                  return;
+                }
                 try {
                   await sendDiscordWebhookTest(
                     url,

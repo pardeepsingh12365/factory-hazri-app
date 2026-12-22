@@ -524,7 +524,7 @@ fun MainAppShell(
                                 AppScreen.LOGS -> if (state.canManage) AuditLogsScreen(state, copy, viewModel)
                                 AppScreen.DEV -> if (state.isDevRole) DevConsoleScreen(state, copy, viewModel)
                                 AppScreen.SETTINGS -> SettingsScreen(state, copy, viewModel)
-                                AppScreen.DISCORD_WEBHOOK -> if (state.canManage) DiscordWebhookScreen(state, viewModel)
+                                AppScreen.DISCORD_WEBHOOK -> if (!state.isStaffRole && (state.isDevRole || state.isOwnerAdmin || state.activeCompany.roleForUser.equals("Admin", ignoreCase = true))) DiscordWebhookScreen(state, viewModel)
                                 AppScreen.REPORTS -> if (state.canManage) ReportsScreen(state, copy, viewModel)
                                 AppScreen.WORK -> ManageWorkScreen(state, viewModel)
                                 AppScreen.BROADCAST -> BroadcastScreen(state, viewModel)

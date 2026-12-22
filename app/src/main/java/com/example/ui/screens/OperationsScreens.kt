@@ -732,7 +732,7 @@ fun SettingsScreen(
         if (!state.isDevRole) showDevPublishUpdate = false
     }
     var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
-    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.5") }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.6") }
     var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
     var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
 
@@ -1245,8 +1245,8 @@ fun SettingsScreen(
     }
     } // end if (state.canManage) for Templates & Shifts
 
-    // 6. Discord Webhook Navigation Row (Managers/Admins/Dev — opens full customization page)
-    if (state.canManage) {
+    // 6. Discord Webhook Navigation Row (Admins/Dev only — opens full customization page)
+    if (!state.isStaffRole && (state.isDevRole || state.isOwnerAdmin || state.activeCompany.roleForUser.equals("Admin", ignoreCase = true))) {
         val dw = state.activeCompany.discordWebhook
         SurfaceCard(
             modifier = Modifier

@@ -447,7 +447,7 @@ fun AddStaffDialog(
                     OutlinedTextField(
                         value = phone,
                         onValueChange = { phone = it.filter { c -> c.isDigit() }.take(10) },
-                        label = { Text("10-Digit Mobile *") },
+                        label = { Text("10-Digit Mobile (Optional)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         shape = RoundedCornerShape(12.dp),
@@ -491,7 +491,7 @@ fun AddStaffDialog(
                     OutlinedTextField(
                         value = salaryText,
                         onValueChange = { salaryText = it },
-                        placeholder = { Text(copy.baseRate) },
+                        placeholder = { Text("${copy.baseRate} (Optional)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(12.dp),
@@ -563,10 +563,12 @@ fun AddStaffDialog(
                     }
                 }
 
+                val isPhoneValid = phone.isEmpty() || phone.length == 10
+                val isSalaryValid = salaryText.isBlank() || (salaryText.toDoubleOrNull() ?: -1.0) >= 0.0
                 Button(
                     onClick = {
-                        val rate = salaryText.toDoubleOrNull() ?: 0.0
-                        if (name.isNotBlank() && phone.length == 10 && rate > 0.0) {
+                        val rate = salaryText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                        if (name.isNotBlank() && isPhoneValid && isSalaryValid) {
                             viewModel.addStaff(
                                 StaffMember(
                                     id = "s_${System.currentTimeMillis()}",
@@ -585,7 +587,7 @@ fun AddStaffDialog(
                             )
                         }
                     },
-                    enabled = name.isNotBlank() && phone.length == 10 && (salaryText.toDoubleOrNull() ?: 0.0) > 0.0,
+                    enabled = name.isNotBlank() && isPhoneValid && isSalaryValid,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
                     modifier = Modifier.fillMaxWidth().height(50.dp)
@@ -823,7 +825,7 @@ fun EditStaffDialog(
                     OutlinedTextField(
                         value = phone,
                         onValueChange = { phone = it.filter { c -> c.isDigit() }.take(10) },
-                        label = { Text("10-Digit Mobile *") },
+                        label = { Text("10-Digit Mobile (Optional)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         shape = RoundedCornerShape(12.dp),
@@ -867,7 +869,7 @@ fun EditStaffDialog(
                     OutlinedTextField(
                         value = salaryText,
                         onValueChange = { salaryText = it },
-                        label = { Text(copy.baseRate) },
+                        label = { Text("${copy.baseRate} (Optional)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(12.dp),
@@ -964,10 +966,12 @@ fun EditStaffDialog(
                     }
                 }
 
+                val editPhoneValid = phone.isEmpty() || phone.length == 10
+                val editSalaryValid = salaryText.isBlank() || (salaryText.toDoubleOrNull() ?: -1.0) >= 0.0
                 Button(
                     onClick = {
-                        val rate = salaryText.toDoubleOrNull() ?: 0.0
-                        if (name.isNotBlank() && phone.length == 10 && rate > 0.0) {
+                        val rate = salaryText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                        if (name.isNotBlank() && editPhoneValid && editSalaryValid) {
                             viewModel.updateStaff(
                                 staff.copy(
                                     name = name.trim(),
@@ -984,7 +988,7 @@ fun EditStaffDialog(
                             )
                         }
                     },
-                    enabled = name.isNotBlank() && phone.length == 10 && (salaryText.toDoubleOrNull() ?: 0.0) > 0.0,
+                    enabled = name.isNotBlank() && editPhoneValid && editSalaryValid,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("edit_staff_save_button")

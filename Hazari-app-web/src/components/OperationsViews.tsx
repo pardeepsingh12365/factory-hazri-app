@@ -666,6 +666,7 @@ export const LogsView: React.FC<{ company: Company }> = ({ company }) => (
 
 export const SettingsView: React.FC<{
   profile: UserProfile;
+  canAdmin: boolean;
   companies: Company[];
   activeCompany: Company;
   darkMode: boolean;
@@ -684,6 +685,7 @@ export const SettingsView: React.FC<{
   onSignOut: () => void;
 }> = ({
   profile,
+  canAdmin,
   companies,
   activeCompany,
   darkMode,
@@ -773,47 +775,51 @@ export const SettingsView: React.FC<{
           </button>
         </div>
 
-        <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex items-center justify-between gap-3">
-          <div>
-            <div className="text-sm font-bold text-slate-900 dark:text-white">
-              Discord Support
+        {canAdmin && (
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white">
+                Discord Support
+              </div>
+              <div className="text-xs text-slate-500">Open official help server directly</div>
             </div>
-            <div className="text-xs text-slate-500">Open official help server directly</div>
+            <a
+              href={DISCORD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="tap-target inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2.5"
+            >
+              Support <ExternalLink className="h-3.5 w-3.5" />
+            </a>
           </div>
-          <a
-            href={DISCORD_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="tap-target inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2.5"
-          >
-            Support <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        </div>
+        )}
       </div>
 
-      {/* Discord Webhook Test */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
-        <div className="text-sm font-bold text-slate-900 dark:text-white">
-          Discord Webhook Test
+      {/* Discord Webhook Test (Admin / Developer only) */}
+      {canAdmin && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
+          <div className="text-sm font-bold text-slate-900 dark:text-white">
+            Discord Webhook Test
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              value={webhookUrl}
+              onChange={(e) => setWebhookUrl(e.target.value)}
+              placeholder="https://discord.com/api/webhooks/..."
+              className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-mono"
+            />
+            <button
+              type="button"
+              disabled={busy || !webhookUrl.trim()}
+              onClick={() => onSendWebhookTest(webhookUrl)}
+              className="tap-target inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 text-white text-xs font-bold px-4 py-2.5 disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" /> Send Test
+            </button>
+          </div>
         </div>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="url"
-            value={webhookUrl}
-            onChange={(e) => setWebhookUrl(e.target.value)}
-            placeholder="https://discord.com/api/webhooks/..."
-            className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-mono"
-          />
-          <button
-            type="button"
-            disabled={busy || !webhookUrl.trim()}
-            onClick={() => onSendWebhookTest(webhookUrl)}
-            className="tap-target inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 text-white text-xs font-bold px-4 py-2.5 disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" /> Send Test
-          </button>
-        </div>
-      </div>
+      )}
 
       <button
         type="button"

@@ -834,7 +834,9 @@ const StaffFormModal: React.FC<{
   const [salaryType, setSalaryType] = useState<'salary' | 'daily' | 'contract'>(
     initial?.salaryType || 'salary'
   );
-  const [salary, setSalary] = useState(String(initial?.salary || 12000));
+  const [salary, setSalary] = useState(
+    initial?.salary && initial.salary > 0 ? String(initial.salary) : ''
+  );
   const [shiftStart, setShiftStart] = useState(initial?.shiftStart || '09:00');
   const [shiftEnd, setShiftEnd] = useState(initial?.shiftEnd || '18:00');
   const [geoEnabled, setGeoEnabled] = useState(initial?.geoEnabled ?? true);
@@ -862,18 +864,18 @@ const StaffFormModal: React.FC<{
             setError('Staff name is required.');
             return;
           }
-          if (!isValidMobile10(phone)) {
-            setError('Valid 10-digit mobile number is required.');
+          if (phone.trim() && !isValidMobile10(phone)) {
+            setError('Enter a valid 10-digit mobile number or leave it blank.');
             return;
           }
           onSubmit({
             uid: initial?.uid || '',
             name: name.trim(),
-            phone: normalizeMobileDigits(phone),
+            phone: phone.trim() ? normalizeMobileDigits(phone) : '',
             role: role.trim() || 'Operator',
             dept: dept.trim() || 'Production',
             salaryType,
-            salary: Math.max(0, Number(salary) || 0),
+            salary: salary.trim() ? Math.max(0, Number(salary) || 0) : 0,
             shiftStart,
             shiftEnd,
             templateId: initial?.templateId || '',
@@ -903,7 +905,7 @@ const StaffFormModal: React.FC<{
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">10-Digit Mobile *</label>
+            <label className="block text-xs font-semibold mb-1">10-Digit Mobile (Optional)</label>
             <input
               type="tel"
               inputMode="numeric"
@@ -946,7 +948,7 @@ const StaffFormModal: React.FC<{
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">Amount (INR)</label>
+            <label className="block text-xs font-semibold mb-1">Amount (INR, Optional)</label>
             <input
               type="number"
               min="0"
