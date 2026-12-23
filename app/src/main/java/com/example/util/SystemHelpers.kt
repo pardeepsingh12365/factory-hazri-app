@@ -14,13 +14,16 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.service.BackgroundSyncService
 
 const val BROADCAST_CHANNEL_ID = "factory_hazri_broadcasts"
+const val BACKGROUND_SERVICE_CHANNEL_ID = "factory_hazri_background"
 
 fun hasLocationPermission(context: Context): Boolean {
     val fine = ContextCompat.checkSelfPermission(
@@ -39,6 +42,41 @@ fun hasNotificationPermission(context: Context): Boolean {
         ) == PackageManager.PERMISSION_GRANTED
     } else {
         true
+    }
+}
+
+fun hasBackgroundLocationPermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_BACKGROUND_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        hasLocationPermission(context)
+    }
+}
+
+fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+fun startBackgroundSyncService(context: Context) {
+    try {
+        ensureNotificationChannel(context)
+        val intent = Intent(context, BackgroundSyncService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.startForegroundService(context, intent)
+        } else {
+            context.startService(intent)
+        }
+    } catch (_: Exception) {
+    }
+}
+
+fun stopBackgroundSyncService(context: Context) {
+    try {
+        context.stopService(Intent(context, BackgroundSyncService::class.java))
+    } catch (_: Exception) {
     }
 }
 
@@ -135,15 +173,27 @@ fun readCurrentGpsLocation(
 
 fun ensureNotificationChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val channel = NotificationChannel(
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val broadcastChannel = NotificationChannel(
             BROADCAST_CHANNEL_ID,
             "Factory Hazri Broadcasts",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Company broadcasts, shift alerts, and approval updates"
+            description = "Company broadcasts, shift alerts, geo-fence entry/exit, and approval updates"
+            enableVibration(true)
         }
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(channel)
+        val bgChannel = NotificationChannel(
+            BACKGROUND_SERVICE_CHANNEL_ID,
+            "Background Geo & Alert Sync",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Keeps live geo-fence attendance and instant broadcasts active in the background"
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
+        }
+        nm.createNotificationChannel(broadcastChannel)
+        nm.createNotificationChannel(bgChannel)
     }
 }
 

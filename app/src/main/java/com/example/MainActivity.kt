@@ -40,6 +40,7 @@ import com.example.ui.theme.FactoryHazriTheme
 import com.example.util.ensureNotificationChannel
 import com.example.util.hasLocationPermission
 import com.example.util.hasNotificationPermission
+import com.example.util.startBackgroundSyncService
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,6 +70,15 @@ class MainActivity : ComponentActivity() {
                     permissionLauncher.launch(needed.toTypedArray())
                 }
                 viewModel.startLiveSyncLoop(context)
+            }
+
+            LaunchedEffect(state.persisted.onboardingStep, state.hasActiveCompany, state.persisted.authRefreshToken) {
+                if (state.persisted.onboardingStep == OnboardingStep.APP &&
+                    state.hasActiveCompany &&
+                    state.persisted.authRefreshToken.isNotBlank()
+                ) {
+                    startBackgroundSyncService(context)
+                }
             }
 
             val systemDark = isSystemInDarkTheme()

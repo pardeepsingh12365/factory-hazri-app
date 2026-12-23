@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -732,7 +739,7 @@ fun SettingsScreen(
         if (!state.isDevRole) showDevPublishUpdate = false
     }
     var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
-    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.6") }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.7") }
     var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
     var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
 
@@ -856,6 +863,105 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("dev_publish_update_save_btn")
                     ) { Text("Save Update Info to Cloud", fontWeight = FontWeight.Bold, color = Color.White) }
                 }
+            }
+        }
+    }
+
+    // 1B. Background Geo & Instant Broadcast Alerts Setup Card (for ALL users)
+    var permTick by remember { mutableIntStateOf(0) }
+    val bgPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permTick++ }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permTick++ }
+    val bgLocGranted = remember(permTick) { com.example.util.hasBackgroundLocationPermission(context) }
+    val fgLocGranted = remember(permTick) { com.example.util.hasLocationPermission(context) }
+    val notifGranted = remember(permTick) { com.example.util.hasNotificationPermission(context) }
+    val batteryUnrestricted = remember(permTick) { com.example.util.isIgnoringBatteryOptimizations(context) }
+
+    SurfaceCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.MyLocation, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(20.dp))
+                Column {
+                    Text("Background Geo & Alerts", style = MaterialTheme.typography.titleSmall)
+                    Text("Auto entry/exit & broadcast notifications even when app is closed", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Location (All the time)", style = MaterialTheme.typography.bodySmall)
+                if (bgLocGranted) {
+                    Text("ON", color = EmeraldPresent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                } else {
+                    TextButton(onClick = {
+                        if (!fgLocGranted) {
+                            bgPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                            bgPermLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        } else {
+                            // Android 11+ opens App Info so user can select "Allow all the time"
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                            permTick++
+                        }
+                    }) { Text("Allow", color = AmberHalf, fontWeight = FontWeight.Bold) }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Notifications", style = MaterialTheme.typography.bodySmall)
+                if (notifGranted) {
+                    Text("ON", color = EmeraldPresent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                } else {
+                    TextButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }) { Text("Enable", color = AmberHalf, fontWeight = FontWeight.Bold) }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Battery Saver Bypass", style = MaterialTheme.typography.bodySmall)
+                if (batteryUnrestricted) {
+                    Text("Unrestricted", color = EmeraldPresent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                } else {
+                    TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                        permTick++
+                    }) { Text("Allow", color = AmberHalf, fontWeight = FontWeight.Bold) }
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    com.example.util.startBackgroundSyncService(context)
+                    permTick++
+                    viewModel.showToast("Background tracking service started")
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_restart_bg_service_btn")
+            ) {
+                Text("Start / Refresh Background Service", fontWeight = FontWeight.Bold, color = CobaltPrimary)
             }
         }
     }

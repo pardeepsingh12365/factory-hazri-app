@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -565,6 +566,93 @@ private fun AuthCard(
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
+            } else {
+                var showResetDialog by remember { mutableStateOf(false) }
+                var resetEmail by remember { mutableStateOf("") }
+                var resetBusy by remember { mutableStateOf(false) }
+                var resetMsg by remember { mutableStateOf("") }
+                var resetOk by remember { mutableStateOf(false) }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = {
+                            resetEmail = if (email.contains("@")) email else ""
+                            resetMsg = ""
+                            resetOk = false
+                            showResetDialog = true
+                        },
+                        modifier = Modifier.testTag("forgot_password_button")
+                    ) {
+                        Text("Forgot Password?", color = CobaltPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                if (showResetDialog) {
+                    AlertDialog(
+                        onDismissRequest = { if (!resetBusy) showResetDialog = false },
+                        title = { Text("Reset Password", fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Enter the email address linked to your account. We will send a password reset link. (Google Sign-In users should use Continue with Google.)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.mutedText
+                                )
+                                OutlinedTextField(
+                                    value = resetEmail,
+                                    onValueChange = { resetEmail = it; resetMsg = "" },
+                                    label = { Text("Registered Email") },
+                                    leadingIcon = { Icon(Icons.Filled.Mail, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("reset_password_email_input")
+                                )
+                                if (resetMsg.isNotBlank()) {
+                                    Text(
+                                        text = resetMsg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (resetOk) EmeraldPresent else RoseAbsent,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                enabled = !resetBusy && resetEmail.contains("@"),
+                                onClick = {
+                                    resetBusy = true
+                                    resetMsg = ""
+                                    viewModel.sendPasswordReset(resetEmail) { ok, msg ->
+                                        resetBusy = false
+                                        resetOk = ok
+                                        resetMsg = msg
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+                                modifier = Modifier.testTag("send_reset_link_button")
+                            ) {
+                                if (resetBusy) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                } else {
+                                    Text("Send Reset Link", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !resetBusy,
+                                onClick = { showResetDialog = false }
+                            ) {
+                                Text(if (resetOk) "Close" else "Cancel")
+                            }
+                        }
+                    )
+                }
             }
 
             Button(

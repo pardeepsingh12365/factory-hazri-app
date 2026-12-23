@@ -322,6 +322,50 @@ object FirebaseRestClient {
         }
     }
 
+    suspend fun sendPasswordResetEmail(email: String): CloudSyncResult = withContext(Dispatchers.IO) {
+        val key = webApiKey()
+        val cleanEmail = email.trim().lowercase()
+        if (key.isEmpty()) {
+            return@withContext CloudSyncResult.Error("Firebase API key missing.")
+        }
+        if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+            return@withContext CloudSyncResult.Error("Enter a valid email address.")
+        }
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$key")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                doOutput = true
+                applyNoCacheHeaders()
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+            val body = JSONObject().apply {
+                put("requestType", "PASSWORD_RESET")
+                put("email", cleanEmail)
+            }.toString()
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                CloudSyncResult.Success("Password reset link sent to $cleanEmail. Check your inbox and spam folder.")
+            } else {
+                val errText = conn.errorStream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+                val friendly = if (errText.contains("EMAIL_NOT_FOUND", ignoreCase = true)) {
+                    "No account found with that email address."
+                } else {
+                    formatFirestoreError(code, errText)
+                }
+                CloudSyncResult.Error(friendly)
+            }
+        } catch (e: Exception) {
+            CloudSyncResult.Error("No Internet (${e.javaClass.simpleName}): ${e.message ?: "Offline"}")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     // --- Firestore Users Collection (`users/{uid}`) ---
     suspend fun saveUserProfileFull(
         uid: String,

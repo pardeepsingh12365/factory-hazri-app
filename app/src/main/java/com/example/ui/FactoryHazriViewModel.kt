@@ -34,6 +34,8 @@ import com.example.data.WorkTask
 import com.example.util.distanceMeters
 import com.example.util.postBroadcastNotification
 import com.example.util.readCurrentGpsLocation
+import com.example.util.startBackgroundSyncService
+import com.example.util.stopBackgroundSyncService
 import com.example.data.CloudSyncResult
 import com.example.data.CompaniesListResult
 import com.example.data.Company
@@ -433,6 +435,10 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                 }
             }
         }
+        val cur = _uiState.value
+        if (cur.persisted.onboardingStep == OnboardingStep.APP && cur.hasActiveCompany && cur.persisted.authRefreshToken.isNotBlank()) {
+            startBackgroundSyncService(appContext)
+        }
     }
 
     fun retryConnection() {
@@ -589,6 +595,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                 selectedStaffId = null
             )
         }
+        stopBackgroundSyncService(getApplication())
         showToast("Signed out")
     }
 
@@ -941,6 +948,34 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun sendPasswordReset(emailRaw: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        val clean = emailRaw.trim().lowercase()
+        if (clean.isBlank() || !clean.contains("@") || !clean.contains(".")) {
+            onDone(false, "Enter a valid email address linked to your account.")
+            return
+        }
+        if (!NetworkMonitor.isOnline(getApplication())) {
+            onDone(false, "No Internet connection. Please connect and try again.")
+            return
+        }
+        if (!FirebaseRestClient.isConfigured()) {
+            onDone(false, "Firebase API key missing.")
+            return
+        }
+        viewModelScope.launch {
+            when (val res = FirebaseRestClient.sendPasswordResetEmail(clean)) {
+                is CloudSyncResult.Success -> {
+                    showToast("Reset link sent!")
+                    onDone(true, res.message)
+                }
+                is CloudSyncResult.Error -> {
+                    onDone(false, res.message)
+                }
+                else -> onDone(false, "Could not send password reset email.")
+            }
+        }
+    }
+
     fun refreshVerificationAndRoute() {
         if (!ensureOnlineOrBlock(isRead = true)) return
         val s = _uiState.value
@@ -1155,14 +1190,23 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
 
     private fun checkForNewBroadcastNotification(company: Company, context: Context, seedOnlyIfEmpty: Boolean = false) {
         val newest = company.broadcasts.firstOrNull() ?: return
-        val seen = _uiState.value.persisted.lastSeenBroadcastId
-        if (newest.id == seen) return
-        if (seedOnlyIfEmpty && seen.isBlank()) {
+        viewModelScope.launch {
+            // Check persisted ID too in case BackgroundSyncService already notified while app was closed
+            val persistedSeen = runCatching { repository.loadOrSeed().lastSeenBroadcastId }.getOrDefault("")
+            val seen = persistedSeen.ifBlank { _uiState.value.persisted.lastSeenBroadcastId }
+            if (newest.id == seen) {
+                if (_uiState.value.persisted.lastSeenBroadcastId != seen) {
+                    updateMemoryState { it.copy(lastSeenBroadcastId = seen) }
+                }
+                return@launch
+            }
+            if (seedOnlyIfEmpty && seen.isBlank()) {
+                updateMemoryState { it.copy(lastSeenBroadcastId = newest.id) }
+                return@launch
+            }
             updateMemoryState { it.copy(lastSeenBroadcastId = newest.id) }
-            return
+            postBroadcastNotification(context, "${company.name} Broadcast", "${newest.text} — ${newest.by}")
         }
-        updateMemoryState { it.copy(lastSeenBroadcastId = newest.id) }
-        postBroadcastNotification(context, "${company.name} Broadcast", "${newest.text} — ${newest.by}")
     }
 
     fun refreshActiveCompanyFromServer(silentOnSuccess: Boolean = false, appContextForAlerts: Context? = null) {
@@ -1251,6 +1295,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         checkForNewBroadcastNotification(comp, getApplication(), seedOnlyIfEmpty = true)
         refreshActiveCompanyFromServer(silentOnSuccess = true, appContextForAlerts = getApplication())
         checkLiveGeoFence(getApplication(), silent = true)
+        startBackgroundSyncService(getApplication())
     }
 
     fun createCompany(name: String, location: String, shifts: String = "Day / Night") {
