@@ -7,10 +7,13 @@ import {
   Clock,
   Contact,
   Edit3,
+  Eye,
   FileBarChart2,
+  List,
   MapPin,
   Plus,
   Search,
+  Send,
   ShieldCheck,
   Trash2,
   Users,
@@ -285,6 +288,7 @@ export const AttendanceView: React.FC<{
     }
   ) => Promise<boolean>;
   onOpenStaff: (staffId: string) => void;
+  onSendReportWebhook?: () => Promise<void>;
 }> = ({
   company,
   selectedDate,
@@ -295,6 +299,7 @@ export const AttendanceView: React.FC<{
   onMarkStatus,
   onSaveDetail,
   onOpenStaff,
+  onSendReportWebhook,
 }) => {
   const [query, setQuery] = useState('');
   const [editStaff, setEditStaff] = useState<StaffMember | null>(null);
@@ -520,6 +525,24 @@ export const AttendanceView: React.FC<{
               </div>
             );
           })}
+        </div>
+      )}
+
+      {canManage && company.staff.length > 0 && onSendReportWebhook && (
+        <div className="space-y-1.5 pt-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onSendReportWebhook()}
+            className="tap-target w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm py-3.5 shadow-sm disabled:opacity-50"
+          >
+            <Send className="h-4 w-4" /> -&gt; webhook
+          </button>
+          {!company.discordWebhook?.reportWebhookUrl?.trim() && (
+            <p className="text-[11px] text-slate-500 text-center">
+              Configure Report Webhook URL in Settings → Discord Webhook
+            </p>
+          )}
         </div>
       )}
 
@@ -1028,6 +1051,12 @@ export const StaffProfileView: React.FC<{
   onMarkStatusForDate,
 }) => {
   const [tab, setTab] = useState<'attendance' | 'salary' | 'info'>('attendance');
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  const [sortAsc, setSortAsc] = useState(false);
+  const [calMonthDate, setCalMonthDate] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
   const [advAmount, setAdvAmount] = useState('');
   const [advNote, setAdvNote] = useState('');
 
@@ -1037,12 +1066,27 @@ export const StaffProfileView: React.FC<{
   );
 
   const history = useMemo(() => {
-    return Object.keys(company.attendance || {})
-      .sort()
-      .reverse()
+    const dates = Object.keys(company.attendance || {}).sort();
+    const ordered = sortAsc ? dates : dates.reverse();
+    return ordered
       .map((dt) => ({ date: dt, rec: company.attendance[dt]?.[staff.id] }))
       .filter((item) => item.rec?.status);
-  }, [company.attendance, staff.id]);
+  }, [company.attendance, staff.id, sortAsc]);
+
+  const calendarData = useMemo(() => {
+    const first = new Date(calMonthDate.year, calMonthDate.month, 1);
+    const firstDayOfWeek = first.getDay(); // 0=Sun..6=Sat
+    const daysInMonth = new Date(calMonthDate.year, calMonthDate.month + 1, 0).getDate();
+    const label = first.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    const cells: Array<{ day: number | null; iso: string }> = [];
+    for (let i = 0; i < firstDayOfWeek; i++) cells.push({ day: null, iso: `empty_${i}` });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const mm = String(calMonthDate.month + 1).padStart(2, '0');
+      const dd = String(d).padStart(2, '0');
+      cells.push({ day: d, iso: `${calMonthDate.year}-${mm}-${dd}` });
+    }
+    return { label, cells };
+  }, [calMonthDate]);
 
   return (
     <div className="space-y-4">
@@ -1118,64 +1162,222 @@ export const StaffProfileView: React.FC<{
       </div>
 
       {tab === 'attendance' && (
-        <div className="space-y-2">
-          {history.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-sm text-slate-500">
-              No attendance records yet.
+        <div className="space-y-3">
+          {/* History / View Type Toggle (Eye Icon beside Sort — visible to Managers & Staff) */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {viewMode === 'calendar' ? 'Calendar View' : 'History'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setViewMode((m) => (m === 'calendar' ? 'list' : 'calendar'))
+                }
+                aria-label="Toggle attendance view type"
+                className={`tap-target inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                  viewMode === 'calendar'
+                    ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-950/30 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {viewMode === 'calendar' ? (
+                  <>
+                    <List className="h-3.5 w-3.5" /> List
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5" /> Calendar
+                  </>
+                )}
+              </button>
+              {viewMode === 'list' && (
+                <button
+                  type="button"
+                  onClick={() => setSortAsc((v) => !v)}
+                  className="tap-target inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  {sortAsc ? 'Old → New' : 'New → Old'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {viewMode === 'calendar' ? (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 space-y-3 shadow-sm">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCalMonthDate((prev) =>
+                      prev.month === 0
+                        ? { year: prev.year - 1, month: 11 }
+                        : { year: prev.year, month: prev.month - 1 }
+                    )
+                  }
+                  className="tap-target rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center"
+                  aria-label="Previous month"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  {calendarData.label}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCalMonthDate((prev) =>
+                      prev.month === 11
+                        ? { year: prev.year + 1, month: 0 }
+                        : { year: prev.year, month: prev.month + 1 }
+                    )
+                  }
+                  className="tap-target rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center"
+                  aria-label="Next month"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Weekday Headers (Sun - Sat) */}
+              <div className="grid grid-cols-7 gap-1 text-center">
+                {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, idx) => (
+                  <div
+                    key={day}
+                    className={`text-[10px] font-extrabold uppercase py-1 ${
+                      idx === 0
+                        ? 'text-rose-500'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {day}
+                  </div>
+                ))}
+              </div>
+
+              {/* Calendar Grid */}
+              <div className="grid grid-cols-7 gap-1.5">
+                {calendarData.cells.map((cell) => {
+                  if (cell.day === null) {
+                    return <div key={cell.iso} className="h-12 sm:h-14" />;
+                  }
+                  const rec = company.attendance?.[cell.iso]?.[staff.id];
+                  const rawCode = (rec?.status || '').toUpperCase().trim();
+                  const code = rawCode
+                    ? rawCode[0]
+                    : Number(rec?.fine || 0) > 0
+                    ? 'F'
+                    : '';
+                  const toneClass =
+                    code === 'P'
+                      ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-600 dark:text-emerald-300'
+                      : code === 'A'
+                      ? 'bg-rose-500/15 border-rose-500/50 text-rose-600 dark:text-rose-300'
+                      : code === 'D'
+                      ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-600 dark:text-indigo-300'
+                      : code === 'H'
+                      ? 'bg-amber-500/15 border-amber-500/50 text-amber-600 dark:text-amber-300'
+                      : code === 'F'
+                      ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
+                      : code === 'L'
+                      ? 'bg-pink-500/15 border-pink-500/50 text-pink-600 dark:text-pink-300'
+                      : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400';
+
+                  return (
+                    <div
+                      key={cell.iso}
+                      title={
+                        rec
+                          ? `${formatDateDisplay(cell.iso)}: ${code || '—'} | OT: ${rec.ot || 0}h | Fine: ${formatInr(rec.fine || 0)}${rec.note ? ` | ${rec.note}` : ''}`
+                          : formatDateDisplay(cell.iso)
+                      }
+                      className={`relative h-12 sm:h-14 rounded-lg border flex items-center justify-center ${toneClass}`}
+                    >
+                      {/* Tiny date number in TOP-RIGHT corner */}
+                      <span className="absolute top-0.5 right-1 text-[9px] font-mono font-semibold text-slate-500 dark:text-slate-400 leading-none">
+                        {cell.day}
+                      </span>
+                      {code && (
+                        <span className="text-sm sm:text-base font-black font-mono mt-1">
+                          {code}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Legend */}
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 flex flex-wrap items-center justify-evenly gap-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> P</span>
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-rose-500" /> A</span>
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-indigo-500" /> D</span>
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> H</span>
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> F</span>
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-pink-500" /> L</span>
+              </div>
             </div>
           ) : (
-            history.map(({ date, rec }) => {
-              const st = rec?.status || '';
-              const badge =
-                st === 'P'
-                  ? 'bg-emerald-600 text-white'
-                  : st === 'H'
-                  ? 'bg-amber-500 text-white'
-                  : st === 'D'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-rose-600 text-white';
-              return (
-                <div
-                  key={date}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div>
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">
-                      {formatDateDisplay(date)}
-                    </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      OT: {rec?.ot || 0}h • Fine: {formatInr(rec?.fine || 0)}
-                      {rec?.note ? ` • ${rec.note}` : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {canManage && date <= getTodayIso() ? (
-                      (['P', 'H', 'D', 'A'] as AttendanceStatus[]).map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => onMarkStatusForDate(date, staff.id, c)}
-                          className={`h-9 w-9 rounded-lg text-xs font-extrabold border ${
-                            st === c
-                              ? `${badge} border-transparent`
-                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {c}
-                        </button>
-                      ))
-                    ) : (
-                      <span
-                        className={`rounded-lg px-3 py-1.5 text-xs font-extrabold ${badge}`}
-                      >
-                        {st}
-                      </span>
-                    )}
-                  </div>
+            <div className="space-y-2">
+              {history.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-sm text-slate-500">
+                  No attendance records yet.
                 </div>
-              );
-            })
+              ) : (
+                history.map(({ date, rec }) => {
+                  const st = rec?.status || '';
+                  const badge =
+                    st === 'P'
+                      ? 'bg-emerald-600 text-white'
+                      : st === 'H'
+                      ? 'bg-amber-500 text-white'
+                      : st === 'D'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-rose-600 text-white';
+                  return (
+                    <div
+                      key={date}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div>
+                        <div className="text-sm font-bold text-slate-900 dark:text-white">
+                          {formatDateDisplay(date)}
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          OT: {rec?.ot || 0}h • Fine: {formatInr(rec?.fine || 0)}
+                          {rec?.note ? ` • ${rec.note}` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {canManage && date <= getTodayIso() ? (
+                          (['P', 'H', 'D', 'A'] as AttendanceStatus[]).map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onMarkStatusForDate(date, staff.id, c)}
+                              className={`h-9 w-9 rounded-lg text-xs font-extrabold border ${
+                                st === c
+                                  ? `${badge} border-transparent`
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {c}
+                            </button>
+                          ))
+                        ) : (
+                          <span
+                            className={`rounded-lg px-3 py-1.5 text-xs font-extrabold ${badge}`}
+                          >
+                            {st}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           )}
         </div>
       )}

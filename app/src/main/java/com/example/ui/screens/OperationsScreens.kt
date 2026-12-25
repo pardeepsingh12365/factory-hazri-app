@@ -739,7 +739,7 @@ fun SettingsScreen(
         if (!state.isDevRole) showDevPublishUpdate = false
     }
     var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
-    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.7") }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.8") }
     var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
     var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
 
@@ -886,7 +886,9 @@ fun SettingsScreen(
                 Icon(Icons.Filled.MyLocation, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(20.dp))
                 Column {
                     Text("Background Geo & Alerts", style = MaterialTheme.typography.titleSmall)
-                    Text("Auto entry/exit & broadcast notifications even when app is closed", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    Text("Low-battery OS geofence + 10m Doze-safe check & broadcast alerts", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    val geoSummary = remember(permTick) { com.example.util.getLastGeoTriggerSummary(context) }
+                    Text(geoSummary, style = MaterialTheme.typography.labelSmall, color = EmeraldPresent)
                 }
             }
             Row(
@@ -2325,8 +2327,26 @@ fun ApprovalsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel
 fun DiscordWebhookScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
     val semantic = LocalSemanticColors.current
     val initial = state.activeCompany.discordWebhook
+
+    // --- Section 1 (TOP): Daily Report Webhook ---
+    var reportEnabled by remember(initial) { mutableStateOf(initial.reportEnabled) }
+    var reportWebhookUrl by remember(initial) { mutableStateOf(initial.reportWebhookUrl) }
+    var reportUseEmbed by remember(initial) { mutableStateOf(initial.reportUseEmbed) }
+    var reportEmbedColorHex by remember(initial) { mutableStateOf(initial.reportEmbedColorHex.ifBlank { "#2563EB" }) }
+    var reportTitle by remember(initial) { mutableStateOf(initial.reportTitle.ifBlank { "Daily Attendance Report" }) }
+    var reportIncludeSummary by remember(initial) { mutableStateOf(initial.reportIncludeSummary) }
+    var reportIncludeStaffList by remember(initial) { mutableStateOf(initial.reportIncludeStaffList) }
+    var reportIncludeOtFine by remember(initial) { mutableStateOf(initial.reportIncludeOtFine) }
+    var reportIncludeInOutTime by remember(initial) { mutableStateOf(initial.reportIncludeInOutTime) }
+    var reportIncludeNotes by remember(initial) { mutableStateOf(initial.reportIncludeNotes) }
+    var reportIncludeAbsentOnly by remember(initial) { mutableStateOf(initial.reportIncludeAbsentOnly) }
+    var reportIncludeFooter by remember(initial) { mutableStateOf(initial.reportIncludeFooter) }
+    var reportMentionEveryone by remember(initial) { mutableStateOf(initial.reportMentionEveryone) }
+
+    // --- Section 2 (BOTTOM): Live Logs Webhook ---
     var enabled by remember(initial) { mutableStateOf(initial.enabled) }
     var webhookUrl by remember(initial) { mutableStateOf(initial.webhookUrl.ifBlank { state.persisted.discordWebhookUrl }) }
+    var logsUseEmbed by remember(initial) { mutableStateOf(initial.logsUseEmbed) }
     var notifyAttendance by remember(initial) { mutableStateOf(initial.notifyAttendance) }
     var notifyGeoFence by remember(initial) { mutableStateOf(initial.notifyGeoFence) }
     var notifyApprovals by remember(initial) { mutableStateOf(initial.notifyApprovals) }
@@ -2336,94 +2356,247 @@ fun DiscordWebhookScreen(state: FactoryHazriUiState, viewModel: FactoryHazriView
     var includeActorName by remember(initial) { mutableStateOf(initial.includeActorName) }
     var includeTimestamp by remember(initial) { mutableStateOf(initial.includeTimestamp) }
 
+    val colorPresets = listOf(
+        "#2563EB" to "Blue",
+        "#10B981" to "Green",
+        "#6366F1" to "Indigo",
+        "#F59E0B" to "Amber",
+        "#EF4444" to "Red",
+        "#475569" to "Slate"
+    )
+
+    // TOP CARD: REPORT WEBHOOK
     SurfaceCard {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Send, contentDescription = null, tint = EmeraldPresent)
+                    Column {
+                        Text("1. Daily Report Webhook", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Separate channel for '-> webhook' daily attendance reports",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.mutedText
+                        )
+                    }
+                }
+                Switch(
+                    checked = reportEnabled,
+                    onCheckedChange = { reportEnabled = it },
+                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPresent)
+                )
+            }
+
+            OutlinedTextField(
+                value = reportWebhookUrl,
+                onValueChange = { reportWebhookUrl = it },
+                label = { Text("Report Channel Webhook URL") },
+                placeholder = { Text("https://discord.com/api/webhooks/...") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("webhook_report_url_input")
+            )
+
+            OutlinedButton(
+                onClick = {
+                    viewModel.sendDiscordWebhookTest(
+                        overrideUrl = reportWebhookUrl,
+                        label = "Daily Report",
+                        useEmbed = reportUseEmbed,
+                        colorHex = reportEmbedColorHex
+                    )
+                },
+                enabled = !state.isWebhookBusy && reportWebhookUrl.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, EmeraldPresent.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("webhook_report_test_btn")
+            ) {
+                Icon(Icons.Filled.Send, contentDescription = null, tint = EmeraldPresent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Send Test Report", color = EmeraldPresent, fontWeight = FontWeight.Bold)
+            }
+
+            HorizontalDivider(color = semantic.cardBorder)
+            Text("Embed Style Settings", style = MaterialTheme.typography.titleSmall)
+            TemplateFlagRow("Send as Rich Embed Card", Icons.Filled.Layers, reportUseEmbed) { reportUseEmbed = it }
+
+            OutlinedTextField(
+                value = reportTitle,
+                onValueChange = { reportTitle = it },
+                label = { Text("Custom Report Title") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("webhook_report_title_input")
+            )
+
+            Text("Embed Accent Color", style = MaterialTheme.typography.labelMedium, color = semantic.mutedText)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                colorPresets.forEach { (hex, label) ->
+                    val swatch = remember(hex) { Color(android.graphics.Color.parseColor(hex)) }
+                    val selected = reportEmbedColorHex.equals(hex, ignoreCase = true)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) swatch.copy(alpha = 0.22f) else semantic.inputBg,
+                        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) swatch else semantic.cardBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { reportEmbedColorHex = hex }
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(swatch)
+                            )
+                            Text(label, fontSize = 9.sp, maxLines = 1, color = if (selected) swatch else semantic.mutedText)
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = semantic.cardBorder)
+            Text("Report Content Toggles", style = MaterialTheme.typography.titleSmall)
+            TemplateFlagRow("Include Summary Counts (P/H/D/A)", Icons.Filled.Check, reportIncludeSummary) { reportIncludeSummary = it }
+            TemplateFlagRow("Include Staff-by-Staff List", Icons.Filled.PersonAdd, reportIncludeStaffList) { reportIncludeStaffList = it }
+            TemplateFlagRow("Absent / Unmarked Staff Only", Icons.Filled.History, reportIncludeAbsentOnly) { reportIncludeAbsentOnly = it }
+            TemplateFlagRow("Include In / Out Times", Icons.Filled.Schedule, reportIncludeInOutTime) { reportIncludeInOutTime = it }
+            TemplateFlagRow("Include OT Hours & Fines", Icons.Filled.Edit, reportIncludeOtFine) { reportIncludeOtFine = it }
+            TemplateFlagRow("Include Attendance Notes", Icons.Filled.Notifications, reportIncludeNotes) { reportIncludeNotes = it }
+            TemplateFlagRow("Include Footer (Sender & Time)", Icons.Filled.History, reportIncludeFooter) { reportIncludeFooter = it }
+            TemplateFlagRow("Ping @everyone with Report", Icons.Filled.Send, reportMentionEveryone) { reportMentionEveryone = it }
+        }
+    }
+
+    // BOTTOM CARD: LOGS WEBHOOK
+    SurfaceCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(Icons.Filled.Notifications, contentDescription = null, tint = IndigoAccent)
                     Column {
-                        Text("Discord Webhook", style = MaterialTheme.typography.titleMedium)
-                        Text("Send live plant alerts to your Discord channel", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                        Text("2. Live Logs Webhook", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Separate channel for instant plant event alerts",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.mutedText
+                        )
                     }
                 }
                 Switch(
                     checked = enabled,
                     onCheckedChange = { enabled = it },
-                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPresent)
+                    colors = SwitchDefaults.colors(checkedTrackColor = IndigoAccent)
                 )
             }
 
             OutlinedTextField(
                 value = webhookUrl,
                 onValueChange = { webhookUrl = it },
-                label = { Text("Webhook URL") },
+                label = { Text("Logs Channel Webhook URL") },
                 placeholder = { Text("https://discord.com/api/webhooks/...") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().testTag("webhook_page_url_input")
             )
-        }
-    }
 
-    SurfaceCard {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    viewModel.sendDiscordWebhookTest(
+                        overrideUrl = webhookUrl,
+                        label = "Logs",
+                        useEmbed = logsUseEmbed
+                    )
+                },
+                enabled = !state.isWebhookBusy && webhookUrl.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, IndigoAccent.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("webhook_page_test_btn")
+            ) {
+                if (state.isWebhookBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = IndigoAccent)
+                } else {
+                    Icon(Icons.Filled.Send, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Send Test Log", color = IndigoAccent, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            HorizontalDivider(color = semantic.cardBorder)
             Text("Event Alert Toggles", style = MaterialTheme.typography.titleSmall)
-            Text("Choose which events trigger a Discord alert", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
-            HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
             TemplateFlagRow("Attendance Changes (P/H/D/A)", Icons.Filled.Check, notifyAttendance) { notifyAttendance = it }
             TemplateFlagRow("Geo-Fence Entry / Exit", Icons.Filled.LocationOn, notifyGeoFence) { notifyGeoFence = it }
             TemplateFlagRow("Leave & Advance Approvals", Icons.Filled.Schedule, notifyApprovals) { notifyApprovals = it }
             TemplateFlagRow("Plant Broadcast Messages", Icons.Filled.Send, notifyBroadcasts) { notifyBroadcasts = it }
             TemplateFlagRow("Staff Added / Updated", Icons.Filled.PersonAdd, notifyStaffChanges) { notifyStaffChanges = it }
             TemplateFlagRow("Work & Pending Jobs", Icons.Filled.Layers, notifyWorkTasks) { notifyWorkTasks = it }
-            HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
-            Text("Message Formatting", style = MaterialTheme.typography.titleSmall)
+            HorizontalDivider(color = semantic.cardBorder)
+            Text("Logs Formatting", style = MaterialTheme.typography.titleSmall)
+            TemplateFlagRow("Format Logs as Embed Cards", Icons.Filled.Layers, logsUseEmbed) { logsUseEmbed = it }
             TemplateFlagRow("Include Actor Name", Icons.Filled.Edit, includeActorName) { includeActorName = it }
             TemplateFlagRow("Include Date & Time", Icons.Filled.History, includeTimestamp) { includeTimestamp = it }
         }
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(
-            onClick = { viewModel.sendDiscordWebhookTest(overrideUrl = webhookUrl) },
-            enabled = !state.isWebhookBusy && webhookUrl.isNotBlank(),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, IndigoAccent.copy(alpha = 0.65f)),
-            modifier = Modifier.weight(1f).height(48.dp).testTag("webhook_page_test_btn")
-        ) {
-            if (state.isWebhookBusy) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = IndigoAccent)
-            } else {
-                Icon(Icons.Filled.Send, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Send Test", color = IndigoAccent, fontWeight = FontWeight.Bold)
-            }
-        }
-        Button(
-            onClick = {
-                viewModel.saveDiscordWebhookConfig(
-                    DiscordWebhookConfig(
-                        enabled = enabled,
-                        webhookUrl = webhookUrl,
-                        notifyAttendance = notifyAttendance,
-                        notifyGeoFence = notifyGeoFence,
-                        notifyApprovals = notifyApprovals,
-                        notifyBroadcasts = notifyBroadcasts,
-                        notifyStaffChanges = notifyStaffChanges,
-                        notifyWorkTasks = notifyWorkTasks,
-                        includeActorName = includeActorName,
-                        includeTimestamp = includeTimestamp
-                    )
+    Button(
+        onClick = {
+            viewModel.saveDiscordWebhookConfig(
+                DiscordWebhookConfig(
+                    enabled = enabled,
+                    webhookUrl = webhookUrl,
+                    logsUseEmbed = logsUseEmbed,
+                    notifyAttendance = notifyAttendance,
+                    notifyGeoFence = notifyGeoFence,
+                    notifyApprovals = notifyApprovals,
+                    notifyBroadcasts = notifyBroadcasts,
+                    notifyStaffChanges = notifyStaffChanges,
+                    notifyWorkTasks = notifyWorkTasks,
+                    includeActorName = includeActorName,
+                    includeTimestamp = includeTimestamp,
+                    reportEnabled = reportEnabled,
+                    reportWebhookUrl = reportWebhookUrl,
+                    reportUseEmbed = reportUseEmbed,
+                    reportEmbedColorHex = reportEmbedColorHex,
+                    reportTitle = reportTitle,
+                    reportIncludeSummary = reportIncludeSummary,
+                    reportIncludeStaffList = reportIncludeStaffList,
+                    reportIncludeOtFine = reportIncludeOtFine,
+                    reportIncludeInOutTime = reportIncludeInOutTime,
+                    reportIncludeNotes = reportIncludeNotes,
+                    reportIncludeAbsentOnly = reportIncludeAbsentOnly,
+                    reportIncludeFooter = reportIncludeFooter,
+                    reportMentionEveryone = reportMentionEveryone
                 )
-            },
-            enabled = !state.isSyncBusy,
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
-            modifier = Modifier.weight(1f).height(48.dp).testTag("webhook_page_save_btn")
-        ) { Text("Save Settings", color = Color.White, fontWeight = FontWeight.Bold) }
-    }
+            )
+        },
+        enabled = !state.isSyncBusy,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("webhook_page_save_btn")
+    ) { Text("Save Both Webhook Settings", color = Color.White, fontWeight = FontWeight.Bold) }
 }

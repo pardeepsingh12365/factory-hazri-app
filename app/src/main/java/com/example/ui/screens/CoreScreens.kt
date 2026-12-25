@@ -19,11 +19,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -31,12 +34,15 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -559,6 +566,38 @@ fun AttendanceScreen(
             }
         }
     }
+
+    if (state.canManage && state.activeCompany.staff.isNotEmpty()) {
+        Spacer(Modifier.height(4.dp))
+        Button(
+            onClick = { viewModel.sendDailyAttendanceReportToWebhook(state.selectedDate) },
+            enabled = !state.isWebhookBusy,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = IndigoAccent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("attendance_send_report_webhook_btn")
+        ) {
+            if (state.isWebhookBusy) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Text("Sending report...", color = Color.White, fontWeight = FontWeight.Bold)
+            } else {
+                Icon(Icons.Filled.Send, contentDescription = "Send report to webhook", tint = Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("-> webhook", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (state.activeCompany.discordWebhook.reportWebhookUrl.isBlank()) {
+            Text(
+                text = "Configure Report Webhook URL in Settings → Discord Webhook",
+                style = MaterialTheme.typography.labelSmall,
+                color = semantic.mutedText,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -902,81 +941,155 @@ fun StaffProfileScreen(
 
     when (state.profileTab) {
         "attendance" -> {
+            var isCalendarView by remember(staff.id) { mutableStateOf(false) }
+            val monthSeed = remember(state.selectedDate) {
+                val p = state.selectedDate.split("-")
+                val yr = p.getOrNull(0)?.toIntOrNull() ?: Calendar.getInstance().get(Calendar.YEAR)
+                val mo = ((p.getOrNull(1)?.toIntOrNull() ?: (Calendar.getInstance().get(Calendar.MONTH) + 1)) - 1).coerceIn(0, 11)
+                yr to mo
+            }
+            var calYear by remember(monthSeed) { mutableStateOf(monthSeed.first) }
+            var calMonth by remember(monthSeed) { mutableStateOf(monthSeed.second) }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("History", style = MaterialTheme.typography.labelLarge, color = semantic.mutedText)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = semantic.cardBg,
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { viewModel.toggleProfileSort() }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Text(
+                    if (isCalendarView) "Calendar View" else "History",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = semantic.mutedText
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Eye icon View Type toggle (visible to BOTH Managers & normal Staff!)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isCalendarView) CobaltPrimary.copy(alpha = 0.14f) else semantic.cardBg,
+                        border = BorderStroke(1.dp, if (isCalendarView) CobaltPrimary else semantic.cardBorder),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { isCalendarView = !isCalendarView }
+                            .testTag("profile_view_type_toggle")
                     ) {
-                        Icon(Icons.Filled.SwapVert, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Text(if (state.profileSortAsc) "Old → New" else "New → Old", style = MaterialTheme.typography.labelSmall)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isCalendarView) Icons.AutoMirrored.Filled.List else Icons.Filled.Visibility,
+                                contentDescription = if (isCalendarView) "Switch to List view" else "Switch to Calendar view",
+                                tint = if (isCalendarView) CobaltPrimary else semantic.mutedText,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isCalendarView) "List" else "Calendar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isCalendarView) CobaltPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    if (!isCalendarView) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = semantic.cardBg,
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { viewModel.toggleProfileSort() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.SwapVert, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text(if (state.profileSortAsc) "Old → New" else "New → Old", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
             }
 
-            stats.history.forEach { row ->
-                val rec = row.record
-                SurfaceCard {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(formatDateDisplay(row.date), style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "In: ${rec.entryTime.ifBlank { "—" }} • Out: ${rec.exitTime.ifBlank { "—" }}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = JetBrainsMono,
-                                    fontSize = 10.sp,
-                                    color = semantic.mutedText
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                listOf("P", "H", "D", "A").forEach { code ->
-                                    StatusCodePill(
-                                        code = code,
-                                        selected = rec.status == code,
-                                        enabled = state.canManage,
-                                        onClick = { viewModel.markAttendanceStatus(staff, code, row.date) }
-                                    )
-                                }
-                            }
-                        }
-
+            if (isCalendarView) {
+                AttendanceCalendarGrid(
+                    year = calYear,
+                    monthZeroBased = calMonth,
+                    attendanceMap = state.activeCompany.attendance,
+                    staffId = staff.id,
+                    canManage = state.canManage,
+                    onPrevMonth = {
+                        if (calMonth == 0) { calMonth = 11; calYear-- } else calMonth--
+                    },
+                    onNextMonth = {
+                        if (calMonth == 11) { calMonth = 0; calYear++ } else calMonth++
+                    },
+                    onDayTap = { dateIso ->
                         if (state.canManage) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = semantic.cardBorder)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                MiniActionChip("+ OT") { viewModel.openAttDetail(staff, row.date) }
-                                MiniActionChip("+ Fine") { viewModel.openAttDetail(staff, row.date) }
-                                MiniActionChip(icon = Icons.Filled.Edit, label = "Note") { viewModel.openAttDetail(staff, row.date) }
-                            }
+                            viewModel.openAttDetail(staff, dateIso)
+                        } else {
+                            val r = state.activeCompany.attendance[dateIso]?.get(staff.id)
+                            val txt = if (r == null || r.status.isBlank()) "No record"
+                            else "${r.status} • In: ${r.entryTime.ifBlank { "—" }} • Out: ${r.exitTime.ifBlank { "—" }}"
+                            viewModel.showToast("${formatDateDisplay(dateIso)}: $txt")
                         }
-
-                        if (rec.note.isNotBlank() || (state.canManage && rec.by.isNotBlank())) {
-                            Spacer(Modifier.height(6.dp))
+                    }
+                )
+            } else {
+                stats.history.forEach { row ->
+                    val rec = row.record
+                    SurfaceCard {
+                        Column(modifier = Modifier.padding(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(rec.note, style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = semantic.mutedText, modifier = Modifier.weight(1f))
-                                if (state.canManage && rec.by.isNotBlank()) {
-                                    Text("${copy.markedBy}: ${rec.by}", style = MaterialTheme.typography.labelSmall, color = CobaltPrimary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(formatDateDisplay(row.date), style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "In: ${rec.entryTime.ifBlank { "—" }} • Out: ${rec.exitTime.ifBlank { "—" }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMono,
+                                        fontSize = 10.sp,
+                                        color = semantic.mutedText
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf("P", "H", "D", "A").forEach { code ->
+                                        StatusCodePill(
+                                            code = code,
+                                            selected = rec.status == code,
+                                            enabled = state.canManage,
+                                            onClick = { viewModel.markAttendanceStatus(staff, code, row.date) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (state.canManage) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = semantic.cardBorder)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    MiniActionChip("+ OT") { viewModel.openAttDetail(staff, row.date) }
+                                    MiniActionChip("+ Fine") { viewModel.openAttDetail(staff, row.date) }
+                                    MiniActionChip(icon = Icons.Filled.Edit, label = "Note") { viewModel.openAttDetail(staff, row.date) }
+                                }
+                            }
+
+                            if (rec.note.isNotBlank() || (state.canManage && rec.by.isNotBlank())) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(rec.note, style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = semantic.mutedText, modifier = Modifier.weight(1f))
+                                    if (state.canManage && rec.by.isNotBlank()) {
+                                        Text("${copy.markedBy}: ${rec.by}", style = MaterialTheme.typography.labelSmall, color = CobaltPrimary)
+                                    }
                                 }
                             }
                         }
@@ -1085,3 +1198,165 @@ private fun SalaryLine(label: String, value: String, valueColor: Color) {
         Text(value, style = MaterialTheme.typography.titleSmall, fontFamily = JetBrainsMono, color = valueColor)
     }
 }
+
+@Composable
+private fun AttendanceCalendarGrid(
+    year: Int,
+    monthZeroBased: Int,
+    attendanceMap: Map<String, Map<String, com.example.data.AttendanceRecord>>,
+    staffId: String,
+    canManage: Boolean,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onDayTap: (String) -> Unit
+) {
+    val semantic = LocalSemanticColors.current
+    val cal = remember(year, monthZeroBased) {
+        Calendar.getInstance().apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+    }
+    val monthLabel = remember(year, monthZeroBased) {
+        SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(cal.time)
+    }
+    val firstDayOfWeek = cal.get(Calendar.DAY_OF_WEEK) - 1 // 0 = Sun ... 6 = Sat
+    val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val totalSlots = firstDayOfWeek + daysInMonth
+    val weeks = (totalSlots + 6) / 7
+    val weekdayHeaders = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+
+    SurfaceCard {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onPrevMonth, modifier = Modifier.testTag("calendar_prev_month_btn")) {
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous month", tint = CobaltPrimary)
+                }
+                Text(monthLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                IconButton(onClick = onNextMonth, modifier = Modifier.testTag("calendar_next_month_btn")) {
+                    Icon(Icons.Filled.ChevronRight, contentDescription = "Next month", tint = CobaltPrimary)
+                }
+            }
+
+            // Weekday Header Row (Sun - Sat)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                weekdayHeaders.forEachIndexed { idx, day ->
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = day,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (idx == 0) RoseAbsent else semantic.mutedText
+                        )
+                    }
+                }
+            }
+
+            // Month Grid
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (w in 0 until weeks) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (d in 0 until 7) {
+                            val cellIndex = w * 7 + d
+                            val dayNum = cellIndex - firstDayOfWeek + 1
+                            if (dayNum in 1..daysInMonth) {
+                                val dateIso = "%04d-%02d-%02d".format(Locale.ENGLISH, year, monthZeroBased + 1, dayNum)
+                                val rec = attendanceMap[dateIso]?.get(staffId)
+                                val rawStatus = rec?.status?.uppercase()?.trim().orEmpty()
+                                val displayCode = when {
+                                    rawStatus.isNotBlank() -> rawStatus.take(1)
+                                    (rec?.fine ?: 0.0) > 0.0 -> "F"
+                                    else -> ""
+                                }
+                                val cellColor = when (displayCode) {
+                                    "P" -> EmeraldPresent
+                                    "A" -> RoseAbsent
+                                    "D" -> IndigoAccent
+                                    "H" -> AmberHalf
+                                    "F" -> Color(0xFF0EA5E9)
+                                    "L" -> Color(0xFFEC4899)
+                                    else -> Color.Transparent
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (displayCode.isNotBlank()) cellColor.copy(alpha = 0.16f) else semantic.inputBg,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (displayCode.isNotBlank()) cellColor.copy(alpha = 0.55f) else semantic.cardBorder
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onDayTap(dateIso) }
+                                        .testTag("calendar_day_$dateIso")
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+                                        // Tiny date number in TOP-RIGHT corner
+                                        Text(
+                                            text = dayNum.toString(),
+                                            fontSize = 8.sp,
+                                            lineHeight = 9.sp,
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Medium,
+                                            color = semantic.mutedText,
+                                            modifier = Modifier.align(Alignment.TopEnd)
+                                        )
+                                        // Status letter centered
+                                        if (displayCode.isNotBlank()) {
+                                            Text(
+                                                text = displayCode,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontFamily = JetBrainsMono,
+                                                color = cellColor,
+                                                modifier = Modifier.align(Alignment.Center).padding(top = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f).height(48.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Legend Row (P / A / D / H / F / L)
+            HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(top = 4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                listOf(
+                    "P" to EmeraldPresent,
+                    "A" to RoseAbsent,
+                    "D" to IndigoAccent,
+                    "H" to AmberHalf,
+                    "F" to Color(0xFF0EA5E9),
+                    "L" to Color(0xFFEC4899)
+                ).forEach { (code, col) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(modifier = Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(col))
+                        Text(code, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = semantic.mutedText)
+                    }
+                }
+            }
+            if (canManage) {
+                Text(
+                    "Tap any date to view or edit attendance, OT, fine & note",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semantic.mutedText
+                )
+            }
+        }
+    }
+}
+

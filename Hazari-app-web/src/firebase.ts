@@ -434,6 +434,38 @@ function parseCompanyObject(raw: Record<string, unknown>, docId: string): Compan
           note: String(l.note || ''),
         }))
       : [],
+    discordWebhook:
+      raw.discordWebhook && typeof raw.discordWebhook === 'object'
+        ? (() => {
+            const dw = raw.discordWebhook as Record<string, unknown>;
+            return {
+              enabled: Boolean(dw.enabled),
+              webhookUrl: String(dw.webhookUrl || ''),
+              logsUseEmbed: dw.logsUseEmbed !== false,
+              notifyAttendance: dw.notifyAttendance !== false,
+              notifyGeoFence: dw.notifyGeoFence !== false,
+              notifyApprovals: dw.notifyApprovals !== false,
+              notifyBroadcasts: dw.notifyBroadcasts !== false,
+              notifyStaffChanges: Boolean(dw.notifyStaffChanges),
+              notifyWorkTasks: Boolean(dw.notifyWorkTasks),
+              includeActorName: dw.includeActorName !== false,
+              includeTimestamp: dw.includeTimestamp !== false,
+              reportEnabled: Boolean(dw.reportEnabled),
+              reportWebhookUrl: String(dw.reportWebhookUrl || ''),
+              reportUseEmbed: dw.reportUseEmbed !== false,
+              reportEmbedColorHex: String(dw.reportEmbedColorHex || '#2563EB'),
+              reportTitle: String(dw.reportTitle || 'Daily Attendance Report'),
+              reportIncludeSummary: dw.reportIncludeSummary !== false,
+              reportIncludeStaffList: dw.reportIncludeStaffList !== false,
+              reportIncludeOtFine: dw.reportIncludeOtFine !== false,
+              reportIncludeInOutTime: dw.reportIncludeInOutTime !== false,
+              reportIncludeNotes: Boolean(dw.reportIncludeNotes),
+              reportIncludeAbsentOnly: Boolean(dw.reportIncludeAbsentOnly),
+              reportIncludeFooter: dw.reportIncludeFooter !== false,
+              reportMentionEveryone: Boolean(dw.reportMentionEveryone),
+            };
+          })()
+        : undefined,
   };
 }
 
@@ -563,9 +595,9 @@ export async function deleteCompanyFromServer(companyId: string): Promise<void> 
   }
 }
 
-export async function sendDiscordWebhookTest(
+export async function sendDiscordWebhookPayload(
   webhookUrl: string,
-  message: string
+  payload: Record<string, unknown>
 ): Promise<void> {
   assertOnline();
   const clean = webhookUrl.trim();
@@ -578,11 +610,33 @@ export async function sendDiscordWebhookTest(
   const res = await fetch(clean, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content: message.slice(0, 1900) }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
     throw new Error(`Discord returned HTTP ${res.status}`);
   }
+}
+
+export async function sendDiscordWebhookTest(
+  webhookUrl: string,
+  message: string,
+  useEmbed = true,
+  label = 'Logs',
+  colorHex = '#2563EB'
+): Promise<void> {
+  const colorInt = parseInt(colorHex.replace('#', ''), 16);
+  const payload = useEmbed
+    ? {
+        embeds: [
+          {
+            title: `Factory Hazri • ${label} Test`,
+            description: message.slice(0, 1900),
+            color: Number.isFinite(colorInt) ? colorInt & 0xffffff : 0x2563eb,
+          },
+        ],
+      }
+    : { content: message.slice(0, 1900) };
+  await sendDiscordWebhookPayload(webhookUrl, payload);
 }
 
 export function appendLog(

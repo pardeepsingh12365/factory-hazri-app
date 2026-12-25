@@ -34,8 +34,11 @@ import com.example.data.WorkTask
 import com.example.util.distanceMeters
 import com.example.util.postBroadcastNotification
 import com.example.util.readCurrentGpsLocation
+import com.example.util.registerGeoProximityAlert
 import com.example.util.startBackgroundSyncService
 import com.example.util.stopBackgroundSyncService
+import org.json.JSONArray
+import org.json.JSONObject
 import com.example.data.CloudSyncResult
 import com.example.data.CompaniesListResult
 import com.example.data.Company
@@ -1295,6 +1298,12 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         checkForNewBroadcastNotification(comp, getApplication(), seedOnlyIfEmpty = true)
         refreshActiveCompanyFromServer(silentOnSuccess = true, appContextForAlerts = getApplication())
         checkLiveGeoFence(getApplication(), silent = true)
+        registerGeoProximityAlert(
+            getApplication(),
+            comp.geoFence.lat,
+            comp.geoFence.lng,
+            comp.geoFence.radiusMeters
+        )
         startBackgroundSyncService(getApplication())
     }
 
@@ -1945,7 +1954,16 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                     )
                 )
             }
-        )
+        ) {
+            val updated = _uiState.value.activeCompany.geoFence
+            registerGeoProximityAlert(
+                getApplication(),
+                updated.lat,
+                updated.lng,
+                updated.radiusMeters,
+                force = true
+            )
+        }
     }
 
     fun applyGpsToActiveCompany(context: Context, onFilled: (Double, Double) -> Unit = { _, _ -> }) {
@@ -2900,15 +2918,32 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
     // --- Discord Webhook Config & Test (Firestore Synced) ---
     fun setDiscordWebhookUrl(url: String) = updateMemoryState { it.copy(discordWebhookUrl = url.trim()) }
 
+    private fun isValidDiscordWebhookUrl(url: String): Boolean {
+        val clean = url.trim()
+        return clean.startsWith("https://discord.com/api/webhooks/") ||
+            clean.startsWith("https://discordapp.com/api/webhooks/")
+    }
+
+    private fun parseHexColorToDiscordInt(hex: String): Int {
+        val cleaned = hex.trim().removePrefix("#")
+        return cleaned.toIntOrNull(16)?.and(0xFFFFFF) ?: 0x2563EB
+    }
+
     fun saveDiscordWebhookConfig(config: DiscordWebhookConfig, onDone: () -> Unit = {}) {
         val s = _uiState.value
         if (!s.canManage || !s.hasActiveCompany) return
-        val clean = config.copy(webhookUrl = config.webhookUrl.trim())
-        if (clean.enabled && clean.webhookUrl.isNotBlank() &&
-            !clean.webhookUrl.startsWith("https://discord.com/api/webhooks/") &&
-            !clean.webhookUrl.startsWith("https://discordapp.com/api/webhooks/")
-        ) {
-            showToast("Enter a valid https://discord.com/api/webhooks/... URL")
+        val clean = config.copy(
+            webhookUrl = config.webhookUrl.trim(),
+            reportWebhookUrl = config.reportWebhookUrl.trim(),
+            reportTitle = config.reportTitle.trim().ifBlank { "Daily Attendance Report" },
+            reportEmbedColorHex = config.reportEmbedColorHex.trim().ifBlank { "#2563EB" }
+        )
+        if (clean.enabled && clean.webhookUrl.isNotBlank() && !isValidDiscordWebhookUrl(clean.webhookUrl)) {
+            showToast("Logs webhook must be a valid https://discord.com/api/webhooks/... URL")
+            return
+        }
+        if (clean.reportEnabled && clean.reportWebhookUrl.isNotBlank() && !isValidDiscordWebhookUrl(clean.reportWebhookUrl)) {
+            showToast("Report webhook must be a valid https://discord.com/api/webhooks/... URL")
             return
         }
         commitCompanyWriteToFirestore(
@@ -2937,17 +2972,196 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             else -> false
         }
         if (!allowed) return
-        val finalMsg = buildString {
-            append(body)
-            if (cfg.includeActorName) append("\n• By: ${s.actorTag}")
-            if (cfg.includeTimestamp) append(" • ${formatDateDisplay(getTodayIso())} ${getNowTime()}")
+        val footerMeta = buildString {
+            if (cfg.includeActorName) append("By: ${s.actorTag}")
+            if (cfg.includeTimestamp) {
+                if (isNotEmpty()) append(" • ")
+                append("${formatDateDisplay(getTodayIso())} ${getNowTime()}")
+            }
+        }
+        val payloadJson = if (cfg.logsUseEmbed) {
+            val embedColor = when (eventType) {
+                "attendance" -> 0x10B981
+                "geofence" -> 0x2563EB
+                "approval" -> 0xF59E0B
+                "broadcast" -> 0x6366F1
+                "staff" -> 0x0EA5E9
+                "work" -> 0x8B5CF6
+                else -> 0x64748B
+            }
+            val title = when (eventType) {
+                "attendance" -> "Attendance Updated"
+                "geofence" -> "Geo-Fence Event"
+                "approval" -> "Approval Update"
+                "broadcast" -> "Plant Broadcast"
+                "staff" -> "Staff Change"
+                "work" -> "Work / Task Update"
+                else -> "Plant Event"
+            }
+            val embed = JSONObject()
+                .put("title", title)
+                .put("description", body.take(3800))
+                .put("color", embedColor)
+            if (footerMeta.isNotBlank()) {
+                embed.put("footer", JSONObject().put("text", "${s.activeCompany.name} • $footerMeta"))
+            }
+            JSONObject().put("embeds", JSONArray().put(embed)).toString()
+        } else {
+            val finalMsg = buildString {
+                append(body)
+                if (footerMeta.isNotBlank()) append("\n• $footerMeta")
+            }
+            JSONObject().put("content", finalMsg.take(1900)).toString()
         }
         viewModelScope.launch {
-            FirebaseRestClient.sendDiscordWebhookTest(cfg.webhookUrl, finalMsg)
+            FirebaseRestClient.sendDiscordWebhookPayload(cfg.webhookUrl, payloadJson)
         }
     }
 
-    fun sendDiscordWebhookTest(customMessage: String = "", overrideUrl: String = "") {
+    fun sendDailyAttendanceReportToWebhook(dateIso: String = _uiState.value.selectedDate) {
+        val s = _uiState.value
+        if (!s.canManage || !s.hasActiveCompany) {
+            showToast("Only Admins / Managers can send reports")
+            return
+        }
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        val cfg = s.activeCompany.discordWebhook
+        val targetUrl = cfg.reportWebhookUrl.trim()
+        if (targetUrl.isBlank()) {
+            showToast("Set Report Webhook URL in Settings → Discord Webhook first")
+            return
+        }
+        if (!isValidDiscordWebhookUrl(targetUrl)) {
+            showToast("Invalid Report Webhook URL")
+            return
+        }
+        val comp = s.activeCompany
+        val dayMap = comp.attendance[dateIso].orEmpty()
+        var pCount = 0; var hCount = 0; var dCount = 0; var aCount = 0; var fCount = 0; var lCount = 0; var uCount = 0
+        var totalOt = 0.0; var totalFine = 0.0
+        val staffLines = mutableListOf<String>()
+
+        comp.staff.forEach { st ->
+            val rec = dayMap[st.id]
+            val code = rec?.status?.uppercase()?.trim().orEmpty()
+            when (code) {
+                "P" -> pCount++
+                "H" -> hCount++
+                "D" -> dCount++
+                "A" -> aCount++
+                "F" -> fCount++
+                "L" -> lCount++
+                else -> uCount++
+            }
+            if (rec != null) {
+                totalOt += rec.ot
+                totalFine += rec.fine
+            }
+            if (cfg.reportIncludeStaffList && (!cfg.reportIncludeAbsentOnly || code == "A" || code.isBlank())) {
+                val badge = when (code) {
+                    "P" -> "🟢 P"
+                    "H" -> "🟡 H"
+                    "D" -> "🟣 D"
+                    "A" -> "🔴 A"
+                    "F" -> "🔵 F"
+                    "L" -> "🟠 L"
+                    else -> "⚪ —"
+                }
+                val parts = mutableListOf("$badge **${st.name}**")
+                if (cfg.reportIncludeInOutTime && rec != null && (rec.entryTime.isNotBlank() || rec.exitTime.isNotBlank())) {
+                    parts += "`${rec.entryTime.ifBlank { "—" }}–${rec.exitTime.ifBlank { "—" }}`"
+                }
+                if (cfg.reportIncludeOtFine && rec != null) {
+                    if (rec.ot > 0) parts += "OT:${rec.ot}h"
+                    if (rec.fine > 0) parts += "Fine:₹${rec.fine.toInt()}"
+                }
+                if (cfg.reportIncludeNotes && rec?.note?.isNotBlank() == true) {
+                    parts += "_${rec.note.take(40)}_"
+                }
+                staffLines += parts.joinToString(" • ")
+            }
+        }
+
+        val displayDate = formatDateDisplay(dateIso)
+        val reportTitle = "${cfg.reportTitle.ifBlank { "Daily Attendance Report" }} — $displayDate"
+        val summaryLine = "Total: ${comp.staff.size} | 🟢 P: $pCount | 🟡 H: $hCount | 🟣 D: $dCount | 🔴 A: $aCount" +
+            (if (fCount > 0) " | 🔵 F: $fCount" else "") +
+            (if (lCount > 0) " | 🟠 L: $lCount" else "") +
+            (if (uCount > 0) " | ⚪ Unmarked: $uCount" else "")
+        val otFineLine = if (cfg.reportIncludeOtFine) {
+            "OT Total: ${if (totalOt % 1.0 == 0.0) "${totalOt.toInt()}h" else "${totalOt}h"} | Fine Total: ₹${totalFine.toInt()}"
+        } else ""
+
+        val payloadJson = if (cfg.reportUseEmbed) {
+            val embed = JSONObject()
+                .put("title", reportTitle.take(250))
+                .put("color", parseHexColorToDiscordInt(cfg.reportEmbedColorHex))
+            val fields = JSONArray()
+            if (cfg.reportIncludeSummary) {
+                fields.put(JSONObject().put("name", "Plant: ${comp.name}").put("value", summaryLine).put("inline", false))
+                if (otFineLine.isNotBlank()) {
+                    fields.put(JSONObject().put("name", "OT & Fines").put("value", otFineLine).put("inline", false))
+                }
+            }
+            if (staffLines.isNotEmpty()) {
+                val joined = staffLines.joinToString("\n").take(3800)
+                embed.put("description", joined)
+            } else if (cfg.reportIncludeStaffList && cfg.reportIncludeAbsentOnly) {
+                embed.put("description", "All staff accounted for — zero absentees!")
+            }
+            if (fields.length() > 0) embed.put("fields", fields)
+            if (cfg.reportIncludeFooter) {
+                embed.put("footer", JSONObject().put("text", "Factory Hazri • Sent by ${s.actorTag} • ${getNowTime()}"))
+            }
+            JSONObject().apply {
+                if (cfg.reportMentionEveryone) put("content", "@everyone")
+                put("embeds", JSONArray().put(embed))
+            }.toString()
+        } else {
+            val text = buildString {
+                if (cfg.reportMentionEveryone) append("@everyone\n")
+                append("**$reportTitle**\n")
+                if (cfg.reportIncludeSummary) {
+                    append("${comp.name}\n$summaryLine\n")
+                    if (otFineLine.isNotBlank()) append("$otFineLine\n")
+                }
+                if (staffLines.isNotEmpty()) {
+                    append("\n")
+                    append(staffLines.joinToString("\n"))
+                }
+                if (cfg.reportIncludeFooter) {
+                    append("\n\n_Sent by ${s.actorTag} • ${getNowTime()}_")
+                }
+            }.take(1950)
+            JSONObject().put("content", text).toString()
+        }
+
+        _uiState.update { it.copy(isWebhookBusy = true) }
+        viewModelScope.launch {
+            val res = FirebaseRestClient.sendDiscordWebhookPayload(
+                webhookUrl = targetUrl,
+                payloadJson = payloadJson,
+                successMessage = "Daily hazri report sent to Discord!"
+            )
+            _uiState.update { it.copy(isWebhookBusy = false) }
+            when (res) {
+                is CloudSyncResult.Success -> showToast(res.message)
+                is CloudSyncResult.Error -> {
+                    showToast(res.message)
+                    _uiState.update { it.copy(cloudError = res.message) }
+                }
+                else -> showToast("Failed to send report")
+            }
+        }
+    }
+
+    fun sendDiscordWebhookTest(
+        customMessage: String = "",
+        overrideUrl: String = "",
+        label: String = "Logs",
+        useEmbed: Boolean = true,
+        colorHex: String = "#2563EB"
+    ) {
         val s = _uiState.value
         if (!ensureOnlineOrBlock(isRead = false)) return
         val webhook = overrideUrl.ifBlank { s.activeCompany.discordWebhook.webhookUrl }.ifBlank { s.persisted.discordWebhookUrl }.trim()
@@ -2956,15 +3170,32 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             return
         }
         val msg = customMessage.ifBlank {
-            "Factory Hazri test alert from **${s.activeCompany.name.ifBlank { "Plant" }}** (${formatDateDisplay(s.selectedDate)} • ${getNowTime()})"
+            "Factory Hazri **$label** test alert from **${s.activeCompany.name.ifBlank { "Plant" }}** (${formatDateDisplay(s.selectedDate)} • ${getNowTime()})"
+        }
+        val payload = if (useEmbed) {
+            JSONObject().put(
+                "embeds",
+                JSONArray().put(
+                    JSONObject()
+                        .put("title", "Factory Hazri • $label Test")
+                        .put("description", msg.take(1900))
+                        .put("color", parseHexColorToDiscordInt(colorHex))
+                        .put("footer", JSONObject().put("text", s.activeCompany.name.ifBlank { "Factory Hazri" }))
+                )
+            ).toString()
+        } else {
+            JSONObject().put("content", msg.take(1900)).toString()
         }
         _uiState.update { it.copy(isWebhookBusy = true) }
         viewModelScope.launch {
-            val res = FirebaseRestClient.sendDiscordWebhookTest(webhook, msg)
+            val res = FirebaseRestClient.sendDiscordWebhookPayload(webhook, payload, "$label webhook test delivered!")
             _uiState.update { it.copy(isWebhookBusy = false) }
             when (res) {
                 is CloudSyncResult.Success -> showToast(res.message)
-                is CloudSyncResult.Error -> _uiState.update { it.copy(cloudError = res.message) }
+                is CloudSyncResult.Error -> {
+                    showToast(res.message)
+                    _uiState.update { it.copy(cloudError = res.message) }
+                }
                 else -> showToast("Webhook test failed")
             }
         }

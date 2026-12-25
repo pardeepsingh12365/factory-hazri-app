@@ -35,6 +35,7 @@ import {
   resolveLiveCompanyRole,
   saveCompanyToServer,
   saveUserProfileToServer,
+  sendDiscordWebhookPayload,
   sendDiscordWebhookTest,
   signInWithAppleChooser,
   signInWithEmailPass,
@@ -49,14 +50,18 @@ import {
   AppScreen,
   AttendanceStatus,
   Company,
+  DEFAULT_DISCORD_WEBHOOK_CONFIG,
+  DiscordWebhookConfig,
   GateStep,
   StaffMember,
   ToastNotice,
   UserProfile,
 } from './types';
+import { languageOptionFor } from './localization';
 import {
   DISCORD_URL,
   defaultNamedTemplates,
+  formatDateDisplay,
   getNowTime,
   getTodayIso,
   isOwnerEmail,
@@ -100,6 +105,23 @@ export function App() {
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-color-scheme: dark)').matches
   );
+  const [lang, setLang] = useState<string>(() => {
+    try {
+      return localStorage.getItem('hazari_ui_lang') || 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('hazari_ui_lang', lang);
+    } catch {
+      // ignore storage errors
+    }
+    const opt = languageOptionFor(lang);
+    document.documentElement.dir = opt.rtl ? 'rtl' : 'ltr';
+    document.documentElement.lang = lang === 'hi_latn' ? 'en' : lang;
+  }, [lang]);
   const [step, setStep] = useState<GateStep>(
     isFirebaseConfigured ? 'loading' : 'config_missing'
   );
@@ -1019,6 +1041,208 @@ export function App() {
     );
   };
 
+  const handleSaveWebhookConfig = async (
+    config: DiscordWebhookConfig
+  ): Promise<boolean> => {
+    if (!activeCompany || !profile || !isAdmin) {
+      pushToast('Only admins can configure Discord webhooks.', 'error');
+      return false;
+    }
+    const isValidUrl = (u: string) => {
+      const c = u.trim();
+      return (
+        c.startsWith('https://discord.com/api/webhooks/') ||
+        c.startsWith('https://discordapp.com/api/webhooks/')
+      );
+    };
+    const clean: DiscordWebhookConfig = {
+      ...config,
+      webhookUrl: config.webhookUrl.trim(),
+      reportWebhookUrl: config.reportWebhookUrl.trim(),
+      reportTitle: config.reportTitle.trim() || 'Daily Attendance Report',
+      reportEmbedColorHex: config.reportEmbedColorHex.trim() || '#2563EB',
+    };
+    if (clean.enabled && clean.webhookUrl && !isValidUrl(clean.webhookUrl)) {
+      pushToast('Logs webhook must be a valid https://discord.com/api/webhooks/... URL', 'error');
+      return false;
+    }
+    if (
+      clean.reportEnabled &&
+      clean.reportWebhookUrl &&
+      !isValidUrl(clean.reportWebhookUrl)
+    ) {
+      pushToast('Report webhook must be a valid https://discord.com/api/webhooks/... URL', 'error');
+      return false;
+    }
+    const actor = profile.name || 'Admin';
+    return commitCompanyWrite(
+      activeCompany.id,
+      (srv) => ({
+        ...srv,
+        discordWebhook: clean,
+        logs: appendLog(
+          srv.logs,
+          'WEBHOOK_UPDATED',
+          srv.name,
+          actor,
+          `Report:${clean.reportEnabled ? 'ON' : 'OFF'} Logs:${clean.enabled ? 'ON' : 'OFF'}`,
+          getTodayIso(),
+          getNowTime()
+        ),
+      }),
+      { successMsg: 'Discord webhook settings saved!' }
+    );
+  };
+
+  const handleSendDailyReportWebhook = async (): Promise<void> => {
+    if (!activeCompany || !profile || !canManage) {
+      pushToast('Only admins / managers can send reports.', 'error');
+      return;
+    }
+    const cfg = {
+      ...DEFAULT_DISCORD_WEBHOOK_CONFIG,
+      ...(activeCompany.discordWebhook || {}),
+    };
+    const targetUrl = cfg.reportWebhookUrl.trim();
+    if (!targetUrl) {
+      pushToast('Set Report Webhook URL in Settings → Discord Webhook first.', 'error');
+      return;
+    }
+    const dayMap = activeCompany.attendance?.[selectedDate] || {};
+    let p = 0;
+    let h = 0;
+    let d = 0;
+    let a = 0;
+    let f = 0;
+    let l = 0;
+    let u = 0;
+    let totalOt = 0;
+    let totalFine = 0;
+    const lines: string[] = [];
+
+    activeCompany.staff.forEach((st) => {
+      const rec = dayMap[st.id];
+      const code = (rec?.status || '').toUpperCase().trim();
+      if (code === 'P') p++;
+      else if (code === 'H') h++;
+      else if (code === 'D') d++;
+      else if (code === 'A') a++;
+      else if (code === 'F') f++;
+      else if (code === 'L') l++;
+      else u++;
+      if (rec) {
+        totalOt += Number(rec.ot || 0);
+        totalFine += Number(rec.fine || 0);
+      }
+      if (
+        cfg.reportIncludeStaffList &&
+        (!cfg.reportIncludeAbsentOnly || code === 'A' || !code)
+      ) {
+        const badge =
+          code === 'P'
+            ? '🟢 P'
+            : code === 'H'
+            ? '🟡 H'
+            : code === 'D'
+            ? '🟣 D'
+            : code === 'A'
+            ? '🔴 A'
+            : code === 'F'
+            ? '🔵 F'
+            : code === 'L'
+            ? '🟠 L'
+            : '⚪ —';
+        const parts = [`${badge} **${st.name}**`];
+        if (
+          cfg.reportIncludeInOutTime &&
+          rec &&
+          (rec.entryTime || rec.exitTime)
+        ) {
+          parts.push(`\`${rec.entryTime || '—'}–${rec.exitTime || '—'}\``);
+        }
+        if (cfg.reportIncludeOtFine && rec) {
+          if (Number(rec.ot) > 0) parts.push(`OT:${rec.ot}h`);
+          if (Number(rec.fine) > 0) parts.push(`Fine:₹${Math.round(rec.fine)}`);
+        }
+        if (cfg.reportIncludeNotes && rec?.note) {
+          parts.push(`_${rec.note.slice(0, 40)}_`);
+        }
+        lines.push(parts.join(' • '));
+      }
+    });
+
+    const displayDate = formatDateDisplay(selectedDate);
+    const title = `${cfg.reportTitle || 'Daily Attendance Report'} — ${displayDate}`;
+    const summaryLine = `Total: ${activeCompany.staff.length} | 🟢 P: ${p} | 🟡 H: ${h} | 🟣 D: ${d} | 🔴 A: ${a}${
+      f ? ` | 🔵 F: ${f}` : ''
+    }${l ? ` | 🟠 L: ${l}` : ''}${u ? ` | ⚪ Unmarked: ${u}` : ''}`;
+    const otFineLine = cfg.reportIncludeOtFine
+      ? `OT Total: ${Math.round(totalOt * 10) / 10}h | Fine Total: ₹${Math.round(totalFine)}`
+      : '';
+    const colorInt = parseInt(cfg.reportEmbedColorHex.replace('#', ''), 16);
+    const actor = profile.name || 'Admin';
+
+    const payload: Record<string, unknown> = cfg.reportUseEmbed
+      ? {
+          ...(cfg.reportMentionEveryone ? { content: '@everyone' } : {}),
+          embeds: [
+            {
+              title: title.slice(0, 250),
+              color: Number.isFinite(colorInt) ? colorInt & 0xffffff : 0x2563eb,
+              ...(lines.length
+                ? { description: lines.join('\n').slice(0, 3800) }
+                : cfg.reportIncludeStaffList && cfg.reportIncludeAbsentOnly
+                ? { description: 'All staff accounted for — zero absentees!' }
+                : {}),
+              ...(cfg.reportIncludeSummary
+                ? {
+                    fields: [
+                      {
+                        name: `Plant: ${activeCompany.name}`,
+                        value: summaryLine,
+                        inline: false,
+                      },
+                      ...(otFineLine
+                        ? [{ name: 'OT & Fines', value: otFineLine, inline: false }]
+                        : []),
+                    ],
+                  }
+                : {}),
+              ...(cfg.reportIncludeFooter
+                ? {
+                    footer: {
+                      text: `Factory Hazri Web • Sent by ${actor} • ${getNowTime()}`,
+                    },
+                  }
+                : {}),
+            },
+          ],
+        }
+      : {
+          content: [
+            cfg.reportMentionEveryone ? '@everyone' : '',
+            `**${title}**`,
+            cfg.reportIncludeSummary ? `${activeCompany.name}\n${summaryLine}` : '',
+            cfg.reportIncludeSummary && otFineLine ? otFineLine : '',
+            lines.length ? `\n${lines.join('\n')}` : '',
+            cfg.reportIncludeFooter ? `\n_Sent by ${actor} • ${getNowTime()}_` : '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+            .slice(0, 1950),
+        };
+
+    setBusy(true);
+    try {
+      await sendDiscordWebhookPayload(targetUrl, payload);
+      pushToast('Daily hazri report sent to Discord!', 'success');
+    } catch (err) {
+      pushToast(formatFirebaseError(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleAddAdmin = async (
     name: string,
     phone: string,
@@ -1621,6 +1845,7 @@ export function App() {
               }
               onSaveDetail={handleSaveAttendanceDetail}
               onOpenStaff={openStaffProfile}
+              onSendReportWebhook={handleSendDailyReportWebhook}
             />
           )}
 
@@ -1701,13 +1926,16 @@ export function App() {
               companies={companies}
               activeCompany={activeCompany}
               darkMode={darkMode}
+              lang={lang}
               busy={busy}
               onToggleDark={() => setDarkMode((d) => !d)}
+              onChangeLang={setLang}
               onOpenCompany={(c) => void handleSelectCompany(c)}
               onCreateCompany={() => setCreatingAdditional(true)}
               onUpdateCompany={handleUpdateCompany}
               onDeleteCompany={handleDeleteCompany}
-              onSendWebhookTest={async (url) => {
+              onSaveWebhookConfig={handleSaveWebhookConfig}
+              onSendWebhookTest={async (url, label, useEmbed, colorHex) => {
                 if (!isAdmin) {
                   pushToast('Only admins can configure Discord webhooks.', 'error');
                   return;
@@ -1715,11 +1943,14 @@ export function App() {
                 try {
                   await sendDiscordWebhookTest(
                     url,
-                    `Factory Hazri Web Test • Company: ${activeCompany.name} • By: ${
+                    `Factory Hazri Web **${label}** Test • Company: ${activeCompany.name} • By: ${
                       profile.name || 'User'
-                    }`
+                    }`,
+                    useEmbed,
+                    label,
+                    colorHex
                   );
-                  pushToast('Discord webhook test delivered!', 'success');
+                  pushToast(`${label} webhook test delivered!`, 'success');
                 } catch (err) {
                   pushToast(formatFirebaseError(err), 'error');
                 }

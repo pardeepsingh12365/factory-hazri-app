@@ -10,6 +10,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  Globe,
   LocateFixed,
   LogOut,
   MapPin,
@@ -21,7 +22,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { Company, UserProfile } from '../types';
+import {
+  Company,
+  DEFAULT_DISCORD_WEBHOOK_CONFIG,
+  DiscordWebhookConfig,
+  UserProfile,
+} from '../types';
+import {
+  APP_LANGUAGES,
+  copyForLanguage,
+  languageOptionFor,
+} from '../localization';
 import {
   DISCORD_URL,
   buildAttendanceCsv,
@@ -670,8 +681,10 @@ export const SettingsView: React.FC<{
   companies: Company[];
   activeCompany: Company;
   darkMode: boolean;
+  lang: string;
   busy: boolean;
   onToggleDark: () => void;
+  onChangeLang: (langId: string) => void;
   onOpenCompany: (company: Company) => void;
   onCreateCompany: () => void;
   onUpdateCompany: (
@@ -681,7 +694,13 @@ export const SettingsView: React.FC<{
     shifts: string
   ) => Promise<boolean>;
   onDeleteCompany: (companyId: string) => Promise<boolean>;
-  onSendWebhookTest: (url: string) => Promise<void>;
+  onSaveWebhookConfig: (config: DiscordWebhookConfig) => Promise<boolean>;
+  onSendWebhookTest: (
+    url: string,
+    label: string,
+    useEmbed: boolean,
+    colorHex: string
+  ) => Promise<void>;
   onSignOut: () => void;
 }> = ({
   profile,
@@ -689,23 +708,69 @@ export const SettingsView: React.FC<{
   companies,
   activeCompany,
   darkMode,
+  lang,
   busy,
   onToggleDark,
+  onChangeLang,
   onOpenCompany,
   onCreateCompany,
   onUpdateCompany,
   onDeleteCompany,
+  onSaveWebhookConfig,
   onSendWebhookTest,
   onSignOut,
 }) => {
+  const copy = useMemo(() => copyForLanguage(lang), [lang]);
+  const currentLang = useMemo(() => languageOptionFor(lang), [lang]);
   const [selected, setSelected] = useState<Company | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Company | null>(null);
-  const [webhookUrl, setWebhookUrl] = useState('');
+  const [langExpanded, setLangExpanded] = useState(false);
+  const [webhookExpanded, setWebhookExpanded] = useState(false);
+  const [whConfig, setWhConfig] = useState<DiscordWebhookConfig>(
+    () => activeCompany.discordWebhook || DEFAULT_DISCORD_WEBHOOK_CONFIG
+  );
+
+  useEffect(() => {
+    setWhConfig({
+      ...DEFAULT_DISCORD_WEBHOOK_CONFIG,
+      ...(activeCompany.discordWebhook || {}),
+    });
+  }, [activeCompany.id, activeCompany.discordWebhook]);
+
+  const setWh = <K extends keyof DiscordWebhookConfig>(
+    key: K,
+    val: DiscordWebhookConfig[K]
+  ) => setWhConfig((prev) => ({ ...prev, [key]: val }));
 
   const canEdit = (c: Company) =>
     Boolean(profile.isOwner || c.roleForUser === 'Admin' || c.creatorUid === profile.uid);
   const canDelete = (c: Company) =>
     Boolean(profile.isOwner || (c.creatorUid && c.creatorUid === profile.uid));
+
+  const colorPresets = [
+    { hex: '#2563EB', label: 'Blue' },
+    { hex: '#10B981', label: 'Green' },
+    { hex: '#6366F1', label: 'Indigo' },
+    { hex: '#F59E0B', label: 'Amber' },
+    { hex: '#EF4444', label: 'Red' },
+    { hex: '#475569', label: 'Slate' },
+  ];
+
+  const renderToggleRow = (
+    label: string,
+    checked: boolean,
+    onChange: (next: boolean) => void
+  ) => (
+    <label className="flex items-center justify-between gap-3 py-1.5 cursor-pointer select-none">
+      <span className="text-xs font-medium text-slate-700 dark:text-slate-200">{label}</span>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-4 w-4 accent-brand-600 rounded"
+      />
+    </label>
+  );
 
   return (
     <div className="space-y-4">
@@ -713,7 +778,7 @@ export const SettingsView: React.FC<{
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-brand-600" /> Companies ({companies.length})
+            <Building2 className="h-4 w-4 text-brand-600" /> {copy.companies} ({companies.length})
           </h2>
           <button
             type="button"
@@ -754,12 +819,67 @@ export const SettingsView: React.FC<{
         </div>
       </div>
 
+      {/* Collapsible 12-Language Selector (matches Android APK) */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setLangExpanded((v) => !v)}
+          className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
+        >
+          <div className="flex items-center gap-3">
+            <Globe className="h-4 w-4 text-brand-600 shrink-0" />
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white">
+                {copy.language}
+              </div>
+              <div className="text-xs text-slate-500">
+                {currentLang.native} ({currentLang.label})
+                {currentLang.rtl ? ' • RTL' : ''}
+              </div>
+            </div>
+          </div>
+          <ChevronRight
+            className={`h-4 w-4 text-slate-400 transition-transform ${
+              langExpanded ? 'rotate-90' : ''
+            }`}
+          />
+        </button>
+        {langExpanded && (
+          <div className="border-t border-slate-100 dark:border-slate-800 p-3 grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {APP_LANGUAGES.map((opt) => {
+              const active = opt.id === lang;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onChangeLang(opt.id);
+                    setLangExpanded(false);
+                  }}
+                  className={`tap-target rounded-xl border px-3 py-2 text-left transition ${
+                    active
+                      ? 'border-brand-500 bg-brand-50 dark:bg-brand-950/30 text-brand-700 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-brand-400'
+                  }`}
+                >
+                  <div className="text-xs font-bold">{opt.native}</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {opt.label}
+                    {opt.rtl ? ' • RTL' : ''}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Appearance & Support */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-sm font-bold text-slate-900 dark:text-white">
-              Appearance
+              {copy.appearance}
             </div>
             <div className="text-xs text-slate-500">
               {darkMode ? 'Dark Mode' : 'Light Mode'}
@@ -779,7 +899,7 @@ export const SettingsView: React.FC<{
           <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex items-center justify-between gap-3">
             <div>
               <div className="text-sm font-bold text-slate-900 dark:text-white">
-                Discord Support
+                {copy.discordSupport}
               </div>
               <div className="text-xs text-slate-500">Open official help server directly</div>
             </div>
@@ -795,29 +915,269 @@ export const SettingsView: React.FC<{
         )}
       </div>
 
-      {/* Discord Webhook Test (Admin / Developer only) */}
+      {/* Dual Discord Webhook Configuration (Admin / Developer only — exact Android APK parity) */}
       {canAdmin && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3">
-          <div className="text-sm font-bold text-slate-900 dark:text-white">
-            Discord Webhook Test
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="url"
-              value={webhookUrl}
-              onChange={(e) => setWebhookUrl(e.target.value)}
-              placeholder="https://discord.com/api/webhooks/..."
-              className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-mono"
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setWebhookExpanded((v) => !v)}
+            className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Send className="h-4 w-4 text-indigo-600" /> {copy.discordWebhook}
+              </div>
+              <div className="text-xs text-slate-500">
+                Report: {whConfig.reportEnabled ? 'ON' : 'OFF'} • Logs:{' '}
+                {whConfig.enabled ? 'ON' : 'OFF'} (Dual channels + Embeds)
+              </div>
+            </div>
+            <ChevronRight
+              className={`h-4 w-4 text-slate-400 transition-transform ${
+                webhookExpanded ? 'rotate-90' : ''
+              }`}
             />
-            <button
-              type="button"
-              disabled={busy || !webhookUrl.trim()}
-              onClick={() => onSendWebhookTest(webhookUrl)}
-              className="tap-target inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 text-white text-xs font-bold px-4 py-2.5 disabled:opacity-50"
-            >
-              <Send className="h-3.5 w-3.5" /> Send Test
-            </button>
-          </div>
+          </button>
+
+          {webhookExpanded && (
+            <div className="border-t border-slate-100 dark:border-slate-800 p-4 sm:p-5 space-y-5">
+              {/* SECTION 1 (TOP): DAILY REPORT WEBHOOK */}
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-extrabold text-emerald-800 dark:text-emerald-300">
+                      1. Daily Report Webhook
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Channel for &quot;-&gt; webhook&quot; daily attendance reports
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={whConfig.reportEnabled}
+                      onChange={(e) => setWh('reportEnabled', e.target.checked)}
+                      className="h-4 w-4 accent-emerald-600"
+                    />
+                    {whConfig.reportEnabled ? 'ON' : 'OFF'}
+                  </label>
+                </div>
+
+                <input
+                  type="url"
+                  value={whConfig.reportWebhookUrl}
+                  onChange={(e) => setWh('reportWebhookUrl', e.target.value)}
+                  placeholder="https://discord.com/api/webhooks/..."
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-xs font-mono"
+                />
+
+                <button
+                  type="button"
+                  disabled={busy || !whConfig.reportWebhookUrl.trim()}
+                  onClick={() =>
+                    void onSendWebhookTest(
+                      whConfig.reportWebhookUrl,
+                      'Daily Report',
+                      whConfig.reportUseEmbed,
+                      whConfig.reportEmbedColorHex
+                    )
+                  }
+                  className="tap-target w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-600 text-emerald-700 dark:text-emerald-300 text-xs font-bold px-4 py-2.5 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" /> Send Test Report
+                </button>
+
+                <div className="border-t border-emerald-200/70 dark:border-emerald-900/50 pt-3 space-y-2">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Embed Style Settings
+                  </div>
+                  {renderToggleRow('Send as Rich Embed Card', whConfig.reportUseEmbed, (v) =>
+                    setWh('reportUseEmbed', v)
+                  )}
+                  <input
+                    type="text"
+                    value={whConfig.reportTitle}
+                    onChange={(e) => setWh('reportTitle', e.target.value)}
+                    placeholder="Custom Report Title"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                  />
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-1">
+                    {colorPresets.map((p) => {
+                      const active =
+                        whConfig.reportEmbedColorHex.toLowerCase() === p.hex.toLowerCase();
+                      return (
+                        <button
+                          key={p.hex}
+                          type="button"
+                          onClick={() => setWh('reportEmbedColorHex', p.hex)}
+                          className={`rounded-lg border px-2 py-2 flex flex-col items-center gap-1 text-[10px] font-bold transition ${
+                            active
+                              ? 'border-slate-900 dark:border-white bg-white dark:bg-slate-800 shadow-sm'
+                              : 'border-slate-200 dark:border-slate-700 opacity-80'
+                          }`}
+                        >
+                          <span
+                            className="h-3.5 w-3.5 rounded"
+                            style={{ backgroundColor: p.hex }}
+                          />
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="border-t border-emerald-200/70 dark:border-emerald-900/50 pt-2 divide-y divide-emerald-100/70 dark:divide-emerald-900/40">
+                  {renderToggleRow(
+                    'Include Summary Counts (P/H/D/A)',
+                    whConfig.reportIncludeSummary,
+                    (v) => setWh('reportIncludeSummary', v)
+                  )}
+                  {renderToggleRow(
+                    'Include Staff-by-Staff List',
+                    whConfig.reportIncludeStaffList,
+                    (v) => setWh('reportIncludeStaffList', v)
+                  )}
+                  {renderToggleRow(
+                    'Absent / Unmarked Staff Only',
+                    whConfig.reportIncludeAbsentOnly,
+                    (v) => setWh('reportIncludeAbsentOnly', v)
+                  )}
+                  {renderToggleRow(
+                    'Include In / Out Times',
+                    whConfig.reportIncludeInOutTime,
+                    (v) => setWh('reportIncludeInOutTime', v)
+                  )}
+                  {renderToggleRow(
+                    'Include OT Hours & Fines',
+                    whConfig.reportIncludeOtFine,
+                    (v) => setWh('reportIncludeOtFine', v)
+                  )}
+                  {renderToggleRow(
+                    'Include Attendance Notes',
+                    whConfig.reportIncludeNotes,
+                    (v) => setWh('reportIncludeNotes', v)
+                  )}
+                  {renderToggleRow(
+                    'Include Footer (Sender & Time)',
+                    whConfig.reportIncludeFooter,
+                    (v) => setWh('reportIncludeFooter', v)
+                  )}
+                  {renderToggleRow(
+                    'Ping @everyone with Report',
+                    whConfig.reportMentionEveryone,
+                    (v) => setWh('reportMentionEveryone', v)
+                  )}
+                </div>
+              </div>
+
+              {/* SECTION 2 (BOTTOM): LIVE LOGS WEBHOOK */}
+              <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/70 bg-indigo-50/40 dark:bg-indigo-950/20 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-extrabold text-indigo-800 dark:text-indigo-300">
+                      2. Live Logs Webhook
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Separate channel for live event alerts
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={whConfig.enabled}
+                      onChange={(e) => setWh('enabled', e.target.checked)}
+                      className="h-4 w-4 accent-indigo-600"
+                    />
+                    {whConfig.enabled ? 'ON' : 'OFF'}
+                  </label>
+                </div>
+
+                <input
+                  type="url"
+                  value={whConfig.webhookUrl}
+                  onChange={(e) => setWh('webhookUrl', e.target.value)}
+                  placeholder="https://discord.com/api/webhooks/..."
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-xs font-mono"
+                />
+
+                <button
+                  type="button"
+                  disabled={busy || !whConfig.webhookUrl.trim()}
+                  onClick={() =>
+                    void onSendWebhookTest(
+                      whConfig.webhookUrl,
+                      'Logs',
+                      whConfig.logsUseEmbed,
+                      '#6366F1'
+                    )
+                  }
+                  className="tap-target w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-600 text-indigo-700 dark:text-indigo-300 text-xs font-bold px-4 py-2.5 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" /> Send Test Log
+                </button>
+
+                <div className="border-t border-indigo-200/70 dark:border-indigo-900/50 pt-2 divide-y divide-indigo-100/70 dark:divide-indigo-900/40">
+                  {renderToggleRow(
+                    'Attendance Changes (P/H/D/A)',
+                    whConfig.notifyAttendance,
+                    (v) => setWh('notifyAttendance', v)
+                  )}
+                  {renderToggleRow(
+                    'Geo-Fence Entry / Exit',
+                    whConfig.notifyGeoFence,
+                    (v) => setWh('notifyGeoFence', v)
+                  )}
+                  {renderToggleRow(
+                    'Leave & Advance Approvals',
+                    whConfig.notifyApprovals,
+                    (v) => setWh('notifyApprovals', v)
+                  )}
+                  {renderToggleRow(
+                    'Plant Broadcast Messages',
+                    whConfig.notifyBroadcasts,
+                    (v) => setWh('notifyBroadcasts', v)
+                  )}
+                  {renderToggleRow(
+                    'Staff Added / Updated',
+                    whConfig.notifyStaffChanges,
+                    (v) => setWh('notifyStaffChanges', v)
+                  )}
+                  {renderToggleRow(
+                    'Work & Pending Jobs',
+                    whConfig.notifyWorkTasks,
+                    (v) => setWh('notifyWorkTasks', v)
+                  )}
+                  {renderToggleRow(
+                    'Format Logs as Embed Cards',
+                    whConfig.logsUseEmbed,
+                    (v) => setWh('logsUseEmbed', v)
+                  )}
+                  {renderToggleRow(
+                    'Include Actor Name',
+                    whConfig.includeActorName,
+                    (v) => setWh('includeActorName', v)
+                  )}
+                  {renderToggleRow(
+                    'Include Date & Time',
+                    whConfig.includeTimestamp,
+                    (v) => setWh('includeTimestamp', v)
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  await onSaveWebhookConfig(whConfig);
+                }}
+                className="tap-target w-full rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold py-3 disabled:opacity-50"
+              >
+                Save Both Webhook Settings
+              </button>
+            </div>
+          )}
         </div>
       )}
 

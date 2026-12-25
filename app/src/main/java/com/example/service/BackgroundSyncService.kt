@@ -16,25 +16,22 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.data.AttendanceRecord
-import com.example.data.AuditLogEntry
 import com.example.data.CloudSyncResult
-import com.example.data.Company
 import com.example.data.FactoryHazriDatabase
 import com.example.data.FactoryHazriRepository
 import com.example.data.FirebaseAuthResult
 import com.example.data.FirebaseRestClient
 import com.example.data.NetworkMonitor
 import com.example.data.StateJsonCodec
-import com.example.data.formatDateDisplay
-import com.example.data.getNowTime
-import com.example.data.getTodayIso
-import com.example.data.normalizeMobileDigits
 import com.example.util.BACKGROUND_SERVICE_CHANNEL_ID
+import com.example.util.cancelGeoProximityAlert
+import com.example.util.cancelPeriodicGeoAlarm
 import com.example.util.distanceMeters
 import com.example.util.ensureNotificationChannel
 import com.example.util.hasLocationPermission
 import com.example.util.postBroadcastNotification
+import com.example.util.registerGeoProximityAlert
+import com.example.util.schedulePeriodicGeoAlarm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,22 +40,19 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.json.JSONObject
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlin.math.roundToInt
 
 /**
- * Lightweight foreground sync service keeping live Geo-Fence attendance (entry/exit)
- * and instant Broadcast notifications active even when the app is closed.
- * Zero business data is cached locally — every read and write hits Firestore directly.
+ * Low-battery background sync service:
+ * - Broadcast messages polled live every 60s when online.
+ * - Geo-Fence uses ZERO-battery PASSIVE_PROVIDER + OS addProximityAlert + Doze-safe 10m AlarmManager.
+ * - Continuous GPS polling is removed so battery stays cool while triggers fire reliably.
  */
 class BackgroundSyncService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loopJob: Job? = null
-    private var locationListener: LocationListener? = null
+    private var passiveListener: LocationListener? = null
     private var locationManager: LocationManager? = null
 
     @Volatile private var cachedIdToken: String = ""
@@ -71,19 +65,21 @@ class BackgroundSyncService : Service() {
         super.onCreate()
         ensureNotificationChannel(this)
         promoteToForeground()
-        registerLocationListener()
+        schedulePeriodicGeoAlarm(applicationContext)
+        registerPassiveListener()
         startSyncLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         promoteToForeground()
-        if (locationListener == null) registerLocationListener()
+        schedulePeriodicGeoAlarm(applicationContext)
+        if (passiveListener == null) registerPassiveListener()
         if (loopJob == null || loopJob?.isActive != true) startSyncLoop()
         return START_STICKY
     }
 
     override fun onDestroy() {
-        unregisterLocationListener()
+        unregisterPassiveListener()
         loopJob?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -103,7 +99,7 @@ class BackgroundSyncService : Service() {
             val notification = NotificationCompat.Builder(this, BACKGROUND_SERVICE_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("Factory Hazri active")
-                .setContentText("Live geo-fence attendance & instant broadcasts running")
+                .setContentText("Low-battery geo-fence & live broadcast alerts active")
                 .setOngoing(true)
                 .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -125,20 +121,21 @@ class BackgroundSyncService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (_: Exception) {
-            // Avoid crashing if OEM/Android 14+ restricts background foreground service promotion
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun registerLocationListener() {
+    private fun registerPassiveListener() {
         if (!hasLocationPermission(this)) return
-        if (locationListener != null) return
+        if (passiveListener != null) return
         try {
             val lm = getSystemService(LOCATION_SERVICE) as LocationManager
             locationManager = lm
+            if (!lm.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) return
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
-                    scope.launch { runSyncTick(freshLocation = location) }
+                    // Only process fresh fixes opportunistically delivered by the OS/other apps
+                    scope.launch { runSyncTick(passiveLocation = location) }
                 }
 
                 @Deprecated("Deprecated in Java")
@@ -146,49 +143,37 @@ class BackgroundSyncService : Service() {
                 override fun onProviderEnabled(provider: String) {}
                 override fun onProviderDisabled(provider: String) {}
             }
-            locationListener = listener
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    60_000L,
-                    25f,
-                    listener,
-                    Looper.getMainLooper()
-                )
-            }
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    60_000L,
-                    30f,
-                    listener,
-                    Looper.getMainLooper()
-                )
-            }
+            passiveListener = listener
+            lm.requestLocationUpdates(
+                LocationManager.PASSIVE_PROVIDER,
+                30_000L,
+                25f,
+                listener,
+                Looper.getMainLooper()
+            )
         } catch (_: Exception) {
-            locationListener = null
+            passiveListener = null
         }
     }
 
-    private fun unregisterLocationListener() {
-        val listener = locationListener ?: return
+    private fun unregisterPassiveListener() {
+        val listener = passiveListener ?: return
         runCatching { locationManager?.removeUpdates(listener) }
-        locationListener = null
+        passiveListener = null
     }
 
     private fun startSyncLoop() {
         loopJob?.cancel()
         loopJob = scope.launch {
-            // Initial immediate check shortly after start
             delay(3_000L)
             while (isActive) {
-                runSyncTick(freshLocation = null)
-                delay(45_000L)
+                runSyncTick(passiveLocation = null)
+                delay(60_000L)
             }
         }
     }
 
-    private suspend fun runSyncTick(freshLocation: Location?) {
+    private suspend fun runSyncTick(passiveLocation: Location?) {
         if (isSyncTickRunning) return
         isSyncTickRunning = true
         try {
@@ -200,7 +185,8 @@ class BackgroundSyncService : Service() {
             val refresh = prefs.authRefreshToken
             val compId = prefs.lastCompanyId
             if (refresh.isBlank() || compId.isBlank()) {
-                // Signed out or no active company — stop background service cleanly
+                cancelGeoProximityAlert(applicationContext)
+                cancelPeriodicGeoAlarm(applicationContext)
                 stopSelf()
                 return
             }
@@ -211,7 +197,6 @@ class BackgroundSyncService : Service() {
             if (pullRes is CloudSyncResult.Error &&
                 (pullRes.message.contains("401") || pullRes.message.contains("UNAUTHENTICATED", true))
             ) {
-                // Token expired on server — force refresh once
                 cachedIdToken = ""
                 val refreshedToken = obtainValidIdToken(refresh) ?: return
                 pullRes = FirebaseRestClient.pullCompanySnapshot(compId, refreshedToken)
@@ -219,7 +204,15 @@ class BackgroundSyncService : Service() {
             val rawJson = (pullRes as? CloudSyncResult.DataLoaded)?.payloadJson ?: return
             val company = StateJsonCodec.decodeCompaniesJson(rawJson)?.firstOrNull() ?: return
 
-            // 1. Background Broadcast notification check (fires without opening the app)
+            // Keep OS hardware/system proximity alert synced with latest live plant coordinates
+            registerGeoProximityAlert(
+                applicationContext,
+                company.geoFence.lat,
+                company.geoFence.lng,
+                company.geoFence.radiusMeters
+            )
+
+            // 1. Live Broadcast notification check
             val newest = company.broadcasts.firstOrNull()
             if (newest != null && newest.id != prefs.lastSeenBroadcastId) {
                 val shouldNotify = prefs.lastSeenBroadcastId.isNotBlank()
@@ -233,16 +226,23 @@ class BackgroundSyncService : Service() {
                 }
             }
 
-            // 2. Background Geo-Fence auto entry/exit check
-            val activeToken = cachedIdToken.ifBlank { token }
-            val location = freshLocation ?: getBestLastKnownLocation()
-            if (location != null) {
-                evaluateBackgroundGeoFence(
+            // 2. If OS passively handed us a location fix, evaluate it immediately at 0 extra battery cost
+            if (passiveLocation != null) {
+                val activeToken = cachedIdToken.ifBlank { token }
+                val dist = distanceMeters(
+                    passiveLocation.latitude,
+                    passiveLocation.longitude,
+                    company.geoFence.lat,
+                    company.geoFence.lng
+                ).roundToInt()
+                GeoFenceEngine.evaluateAndSync(
+                    appCtx = applicationContext,
                     company = company,
                     authUid = prefs.authUid,
                     userPhone = prefs.userProfile.phone,
                     idToken = activeToken,
-                    location = location
+                    distMeters = dist,
+                    triggerSource = "Passive Fix"
                 )
             }
         } catch (_: Exception) {
@@ -263,149 +263,6 @@ class BackgroundSyncService : Service() {
                 res.idToken
             }
             else -> null
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun getBestLastKnownLocation(): Location? {
-        if (!hasLocationPermission(applicationContext)) return null
-        val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return null
-        val providers = runCatching { lm.getProviders(true) }.getOrDefault(emptyList())
-        var best: Location? = null
-        for (p in providers) {
-            val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull() ?: continue
-            // Accept fixes up to 10 minutes old in background
-            if (System.currentTimeMillis() - loc.time > 10 * 60_000L) continue
-            if (best == null || loc.accuracy < best.accuracy) {
-                best = loc
-            }
-        }
-        return best
-    }
-
-    private suspend fun evaluateBackgroundGeoFence(
-        company: Company,
-        authUid: String,
-        userPhone: String,
-        idToken: String,
-        location: Location
-    ) {
-        val phoneNorm = normalizeMobileDigits(userPhone)
-        val selfStaff = company.staff.find { st ->
-            (st.uid.isNotBlank() && st.uid == authUid) ||
-                (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
-        } ?: return
-        if (!selfStaff.geoEnabled) return
-
-        val geo = company.geoFence
-        val dist = distanceMeters(location.latitude, location.longitude, geo.lat, geo.lng).roundToInt()
-        val inside = dist <= geo.radiusMeters
-        val today = getTodayIso()
-        val rec = company.attendance[today]?.get(selfStaff.id)
-        val now = getNowTime()
-
-        if (inside && rec?.status.isNullOrBlank()) {
-            val currDay = company.attendance[today].orEmpty().toMutableMap()
-            val prev = currDay[selfStaff.id] ?: AttendanceRecord()
-            currDay[selfStaff.id] = prev.copy(
-                status = "P",
-                entryTime = prev.entryTime.ifBlank { now },
-                note = prev.note.ifBlank { "Auto Background GPS ($dist m)" },
-                by = "GeoFence BG",
-                time = now
-            )
-            val log = AuditLogEntry(
-                id = "geo_bg_${System.currentTimeMillis()}",
-                action = "GEO_ENTRY",
-                target = selfStaff.name,
-                actor = "GPS Background",
-                date = formatDateDisplay(today),
-                time = now,
-                note = "Background GPS ${dist}m within ${geo.radiusMeters}m → Auto P"
-            )
-            val updated = company.copy(
-                geoFence = company.geoFence.copy(insideSite = true),
-                attendance = company.attendance + (today to currDay),
-                logs = listOf(log) + company.logs
-            )
-            val res = FirebaseRestClient.pushCompanySnapshot(
-                companyId = updated.id,
-                idToken = idToken,
-                payloadJson = StateJsonCodec.encodeCompaniesJsonPretty(listOf(updated)),
-                creatorUid = updated.creatorUid,
-                name = updated.name
-            )
-            if (res is CloudSyncResult.Success) {
-                postBroadcastNotification(
-                    applicationContext,
-                    "Geo-Fence Entry Recorded",
-                    "${selfStaff.name} marked Present at $now (${dist}m from ${company.name})."
-                )
-                sendDiscordGeoAlert(
-                    updated,
-                    "📍 **GEO_ENTRY (BG)**: ${selfStaff.name} marked Present at $now (${dist}m from ${company.name})."
-                )
-            }
-        } else if (!inside && rec?.status == "P" && rec.entryTime.isNotBlank() && rec.exitTime.isBlank() && dist > (geo.radiusMeters * 1.6).roundToInt()) {
-            val currDay = company.attendance[today].orEmpty().toMutableMap()
-            currDay[selfStaff.id] = rec.copy(exitTime = now, time = now)
-            val log = AuditLogEntry(
-                id = "geox_bg_${System.currentTimeMillis()}",
-                action = "GEO_EXIT",
-                target = selfStaff.name,
-                actor = "GPS Background",
-                date = formatDateDisplay(today),
-                time = now,
-                note = "Background GPS left plant (${dist}m > ${geo.radiusMeters}m) → Exit $now"
-            )
-            val updated = company.copy(
-                geoFence = company.geoFence.copy(insideSite = false),
-                attendance = company.attendance + (today to currDay),
-                logs = listOf(log) + company.logs
-            )
-            val res = FirebaseRestClient.pushCompanySnapshot(
-                companyId = updated.id,
-                idToken = idToken,
-                payloadJson = StateJsonCodec.encodeCompaniesJsonPretty(listOf(updated)),
-                creatorUid = updated.creatorUid,
-                name = updated.name
-            )
-            if (res is CloudSyncResult.Success) {
-                postBroadcastNotification(
-                    applicationContext,
-                    "Geo-Fence Exit Recorded",
-                    "${selfStaff.name} exited ${company.name} at $now (${dist}m away)."
-                )
-                sendDiscordGeoAlert(
-                    updated,
-                    "🚪 **GEO_EXIT (BG)**: ${selfStaff.name} exited ${company.name} at $now (${dist}m)."
-                )
-            }
-        }
-    }
-
-    private fun sendDiscordGeoAlert(company: Company, message: String) {
-        val cfg = company.discordWebhook
-        if (!cfg.enabled || !cfg.notifyGeoFence || cfg.webhookUrl.isBlank()) return
-        val url = cfg.webhookUrl.trim()
-        if (!url.startsWith("https://discord.com/api/webhooks/") &&
-            !url.startsWith("https://discordapp.com/api/webhooks/")
-        ) return
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            }
-            val body = JSONObject().put("content", message.take(1900)).toString()
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
-            runCatching { conn.responseCode }
-        } catch (_: Exception) {
-        } finally {
-            conn?.disconnect()
         }
     }
 

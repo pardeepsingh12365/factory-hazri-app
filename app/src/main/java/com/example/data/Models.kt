@@ -213,8 +213,10 @@ data class BroadcastMessage(
 )
 
 data class DiscordWebhookConfig(
+    // Logs Webhook (live event alerts channel)
     val enabled: Boolean = false,
     val webhookUrl: String = "",
+    val logsUseEmbed: Boolean = true,
     val notifyAttendance: Boolean = true,
     val notifyGeoFence: Boolean = true,
     val notifyApprovals: Boolean = true,
@@ -222,7 +224,21 @@ data class DiscordWebhookConfig(
     val notifyStaffChanges: Boolean = false,
     val notifyWorkTasks: Boolean = false,
     val includeActorName: Boolean = true,
-    val includeTimestamp: Boolean = true
+    val includeTimestamp: Boolean = true,
+    // Report Webhook (daily hazri summary channel — top section)
+    val reportEnabled: Boolean = false,
+    val reportWebhookUrl: String = "",
+    val reportUseEmbed: Boolean = true,
+    val reportEmbedColorHex: String = "#2563EB",
+    val reportTitle: String = "Daily Attendance Report",
+    val reportIncludeSummary: Boolean = true,
+    val reportIncludeStaffList: Boolean = true,
+    val reportIncludeOtFine: Boolean = true,
+    val reportIncludeInOutTime: Boolean = true,
+    val reportIncludeNotes: Boolean = false,
+    val reportIncludeAbsentOnly: Boolean = false,
+    val reportIncludeFooter: Boolean = true,
+    val reportMentionEveryone: Boolean = false
 )
 
 data class Company(
@@ -693,6 +709,7 @@ object StateJsonCodec {
                     val dw = c.discordWebhook
                     put("enabled", dw.enabled)
                     put("webhookUrl", dw.webhookUrl)
+                    put("logsUseEmbed", dw.logsUseEmbed)
                     put("notifyAttendance", dw.notifyAttendance)
                     put("notifyGeoFence", dw.notifyGeoFence)
                     put("notifyApprovals", dw.notifyApprovals)
@@ -701,6 +718,19 @@ object StateJsonCodec {
                     put("notifyWorkTasks", dw.notifyWorkTasks)
                     put("includeActorName", dw.includeActorName)
                     put("includeTimestamp", dw.includeTimestamp)
+                    put("reportEnabled", dw.reportEnabled)
+                    put("reportWebhookUrl", dw.reportWebhookUrl)
+                    put("reportUseEmbed", dw.reportUseEmbed)
+                    put("reportEmbedColorHex", dw.reportEmbedColorHex)
+                    put("reportTitle", dw.reportTitle)
+                    put("reportIncludeSummary", dw.reportIncludeSummary)
+                    put("reportIncludeStaffList", dw.reportIncludeStaffList)
+                    put("reportIncludeOtFine", dw.reportIncludeOtFine)
+                    put("reportIncludeInOutTime", dw.reportIncludeInOutTime)
+                    put("reportIncludeNotes", dw.reportIncludeNotes)
+                    put("reportIncludeAbsentOnly", dw.reportIncludeAbsentOnly)
+                    put("reportIncludeFooter", dw.reportIncludeFooter)
+                    put("reportMentionEveryone", dw.reportMentionEveryone)
                 })
             })
         }
@@ -903,6 +933,7 @@ object StateJsonCodec {
                 DiscordWebhookConfig(
                     enabled = dwObj.optBoolean("enabled", false),
                     webhookUrl = dwObj.optString("webhookUrl", ""),
+                    logsUseEmbed = dwObj.optBoolean("logsUseEmbed", true),
                     notifyAttendance = dwObj.optBoolean("notifyAttendance", true),
                     notifyGeoFence = dwObj.optBoolean("notifyGeoFence", true),
                     notifyApprovals = dwObj.optBoolean("notifyApprovals", true),
@@ -910,7 +941,20 @@ object StateJsonCodec {
                     notifyStaffChanges = dwObj.optBoolean("notifyStaffChanges", false),
                     notifyWorkTasks = dwObj.optBoolean("notifyWorkTasks", false),
                     includeActorName = dwObj.optBoolean("includeActorName", true),
-                    includeTimestamp = dwObj.optBoolean("includeTimestamp", true)
+                    includeTimestamp = dwObj.optBoolean("includeTimestamp", true),
+                    reportEnabled = dwObj.optBoolean("reportEnabled", false),
+                    reportWebhookUrl = dwObj.optString("reportWebhookUrl", ""),
+                    reportUseEmbed = dwObj.optBoolean("reportUseEmbed", true),
+                    reportEmbedColorHex = dwObj.optString("reportEmbedColorHex", "#2563EB"),
+                    reportTitle = dwObj.optString("reportTitle", "Daily Attendance Report"),
+                    reportIncludeSummary = dwObj.optBoolean("reportIncludeSummary", true),
+                    reportIncludeStaffList = dwObj.optBoolean("reportIncludeStaffList", true),
+                    reportIncludeOtFine = dwObj.optBoolean("reportIncludeOtFine", true),
+                    reportIncludeInOutTime = dwObj.optBoolean("reportIncludeInOutTime", true),
+                    reportIncludeNotes = dwObj.optBoolean("reportIncludeNotes", false),
+                    reportIncludeAbsentOnly = dwObj.optBoolean("reportIncludeAbsentOnly", false),
+                    reportIncludeFooter = dwObj.optBoolean("reportIncludeFooter", true),
+                    reportMentionEveryone = dwObj.optBoolean("reportMentionEveryone", false)
                 )
             } else DiscordWebhookConfig()
 

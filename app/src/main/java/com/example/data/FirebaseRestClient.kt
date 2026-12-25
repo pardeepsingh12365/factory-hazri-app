@@ -615,9 +615,10 @@ object FirebaseRestClient {
     /**
      * Real Discord Webhook test sender (POST JSON payload to user-provided webhook URL).
      */
-    suspend fun sendDiscordWebhookTest(
+    suspend fun sendDiscordWebhookPayload(
         webhookUrl: String,
-        message: String
+        payloadJson: String,
+        successMessage: String = "Sent to Discord!"
     ): CloudSyncResult = withContext(Dispatchers.IO) {
         val clean = webhookUrl.trim()
         if (!clean.startsWith("https://discord.com/api/webhooks/") &&
@@ -630,25 +631,33 @@ object FirebaseRestClient {
             val url = URL(clean)
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 10_000
+                connectTimeout = 12_000
+                readTimeout = 12_000
                 doOutput = true
                 applyNoCacheHeaders()
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
-            val payload = JSONObject().put("content", message.take(1900)).toString()
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payloadJson) }
             val code = conn.responseCode
             if (code in 200..299) {
-                CloudSyncResult.Success("Discord webhook test delivered!")
+                CloudSyncResult.Success(successMessage)
             } else {
-                CloudSyncResult.Error("Discord returned HTTP $code")
+                val err = runCatching { conn.errorStream?.bufferedReader()?.readText().orEmpty() }.getOrDefault("")
+                CloudSyncResult.Error("Discord returned HTTP $code${if (err.isNotBlank()) ": ${err.take(140)}" else ""}")
             }
         } catch (e: Exception) {
             CloudSyncResult.Error("Webhook failed: ${e.message ?: "Network error"}")
         } finally {
             conn?.disconnect()
         }
+    }
+
+    suspend fun sendDiscordWebhookTest(
+        webhookUrl: String,
+        message: String
+    ): CloudSyncResult {
+        val payload = JSONObject().put("content", message.take(1900)).toString()
+        return sendDiscordWebhookPayload(webhookUrl, payload, "Discord webhook test delivered!")
     }
 
     suspend fun fetchLatestAppUpdate(idToken: String): AppUpdateInfo? = withContext(Dispatchers.IO) {

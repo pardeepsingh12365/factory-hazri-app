@@ -126,6 +126,62 @@ export interface AuditLogEntry {
   note: string;
 }
 
+export interface DiscordWebhookConfig {
+  // Logs Webhook (live event alerts channel — bottom section)
+  enabled: boolean;
+  webhookUrl: string;
+  logsUseEmbed: boolean;
+  notifyAttendance: boolean;
+  notifyGeoFence: boolean;
+  notifyApprovals: boolean;
+  notifyBroadcasts: boolean;
+  notifyStaffChanges: boolean;
+  notifyWorkTasks: boolean;
+  includeActorName: boolean;
+  includeTimestamp: boolean;
+  // Report Webhook (daily hazri report channel — top section)
+  reportEnabled: boolean;
+  reportWebhookUrl: string;
+  reportUseEmbed: boolean;
+  reportEmbedColorHex: string;
+  reportTitle: string;
+  reportIncludeSummary: boolean;
+  reportIncludeStaffList: boolean;
+  reportIncludeOtFine: boolean;
+  reportIncludeInOutTime: boolean;
+  reportIncludeNotes: boolean;
+  reportIncludeAbsentOnly: boolean;
+  reportIncludeFooter: boolean;
+  reportMentionEveryone: boolean;
+}
+
+export const DEFAULT_DISCORD_WEBHOOK_CONFIG: DiscordWebhookConfig = {
+  enabled: false,
+  webhookUrl: '',
+  logsUseEmbed: true,
+  notifyAttendance: true,
+  notifyGeoFence: true,
+  notifyApprovals: true,
+  notifyBroadcasts: true,
+  notifyStaffChanges: false,
+  notifyWorkTasks: false,
+  includeActorName: true,
+  includeTimestamp: true,
+  reportEnabled: false,
+  reportWebhookUrl: '',
+  reportUseEmbed: true,
+  reportEmbedColorHex: '#2563EB',
+  reportTitle: 'Daily Attendance Report',
+  reportIncludeSummary: true,
+  reportIncludeStaffList: true,
+  reportIncludeOtFine: true,
+  reportIncludeInOutTime: true,
+  reportIncludeNotes: false,
+  reportIncludeAbsentOnly: false,
+  reportIncludeFooter: true,
+  reportMentionEveryone: false,
+};
+
 export interface Company {
   id: string;
   name: string;
@@ -142,6 +198,7 @@ export interface Company {
   moderators: AdminUser[];
   approvals: ApprovalRequest[];
   logs: AuditLogEntry[];
+  discordWebhook?: DiscordWebhookConfig;
 }
 
 export interface StaffSummary {
