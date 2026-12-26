@@ -30,7 +30,7 @@ export const BrandLogo: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md'
 export const StatChip: React.FC<{
   label: string;
   value: string | number;
-  tone?: 'neutral' | 'emerald' | 'rose' | 'amber' | 'indigo' | 'brand';
+  tone?: 'neutral' | 'emerald' | 'rose' | 'amber' | 'indigo' | 'teal' | 'brand';
   onClick?: () => void;
 }> = ({ label, value, tone = 'neutral', onClick }) => {
   const styles: Record<string, string> = {
@@ -43,6 +43,8 @@ export const StatChip: React.FC<{
       'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900',
     indigo:
       'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-900',
+    teal:
+      'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-900',
     brand:
       'bg-brand-50 text-brand-700 border-brand-200 dark:bg-brand-950/40 dark:text-blue-300 dark:border-blue-900',
   };

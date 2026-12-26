@@ -107,6 +107,7 @@ data class TodaySummary(
     val absent: Int = 0,
     val doubleShift: Int = 0,
     val halfDay: Int = 0,
+    val oneHalf: Int = 0,
     val otHours: Double = 0.0
 )
 
@@ -120,6 +121,7 @@ data class StaffProfileStats(
     val absent: Int,
     val doubleShift: Int,
     val halfDay: Int,
+    val oneHalf: Int = 0,
     val otHours: Double,
     val fine: Double,
     val totalAdvance: Double,
@@ -249,7 +251,7 @@ data class FactoryHazriUiState(
 
     val todaySummary: TodaySummary
         get() {
-            var p = 0; var a = 0; var d = 0; var h = 0; var ot = 0.0
+            var p = 0; var a = 0; var d = 0; var h = 0; var oneHalf = 0; var ot = 0.0
             visibleStaffList.forEach { st ->
                 val rec = dayRecords[st.id] ?: return@forEach
                 when (rec.status) {
@@ -257,10 +259,11 @@ data class FactoryHazriUiState(
                     "A" -> a++
                     "D" -> d++
                     "H" -> h++
+                    "1.5", "1½" -> oneHalf++
                 }
                 ot += rec.ot
             }
-            return TodaySummary(p, a, d, h, ot)
+            return TodaySummary(p, a, d, h, oneHalf, ot)
         }
 
     val profileStaff: StaffMember?
@@ -268,7 +271,7 @@ data class FactoryHazriUiState(
         else activeCompany.staff.find { it.id == selectedStaffId }
 
     fun computeProfileStats(staff: StaffMember): StaffProfileStats {
-        var p = 0; var a = 0; var d = 0; var h = 0; var ot = 0.0; var fine = 0.0
+        var p = 0; var a = 0; var d = 0; var h = 0; var oneHalf = 0; var ot = 0.0; var fine = 0.0
         val allDates = (activeCompany.attendance.keys + selectedDate).toSet().toList()
         val sortedDates = if (profileSortAsc) allDates.sorted() else allDates.sortedDescending()
         val history = sortedDates.map { dt ->
@@ -279,6 +282,7 @@ data class FactoryHazriUiState(
                 "A" -> a++
                 "D" -> d++
                 "H" -> h++
+                "1.5", "1½" -> oneHalf++
             }
             ot += rec.ot
             fine += rec.fine
@@ -286,7 +290,7 @@ data class FactoryHazriUiState(
         }
         val adv = staff.advances.sumOf { it.amount }
         val shiftHrs = calculateDutyHours(staff.shiftStart, staff.shiftEnd).coerceAtLeast(1.0)
-        val units = p + d * 2.0 + h * 0.5
+        val units = p + oneHalf * 1.5 + d * 2.0 + h * 0.5
         val earned: Double
         val otPay: Double
         if (staff.salaryType == "daily") {
@@ -303,6 +307,7 @@ data class FactoryHazriUiState(
             absent = a,
             doubleShift = d,
             halfDay = h,
+            oneHalf = oneHalf,
             otHours = ot,
             fine = fine,
             totalAdvance = adv,
@@ -1692,6 +1697,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             "A" -> "Absent"
             "D" -> "Double shift (note required)"
             "H" -> "Half"
+            "1.5", "1½" -> "1½ Shift (1.5x)"
             else -> status
         }
         val docPath = FirebaseRestClient.companyDocRelativePath(s.activeCompany.id)
@@ -2112,7 +2118,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             targets.forEach { st ->
                 val prev = currDay[st.id] ?: AttendanceRecord()
                 currDay[st.id] = prev.copy(
-                    status = if (prev.status == "D") "D" else "P",
+                    status = if (prev.status == "D" || prev.status == "1.5" || prev.status == "1½") prev.status else "P",
                     entryTime = prev.entryTime.ifBlank { now },
                     note = prev.note.ifBlank { "Auto geo-fence entry" },
                     by = "GeoFence",
@@ -3037,7 +3043,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         }
         val comp = s.activeCompany
         val dayMap = comp.attendance[dateIso].orEmpty()
-        var pCount = 0; var hCount = 0; var dCount = 0; var aCount = 0; var fCount = 0; var lCount = 0; var uCount = 0
+        var pCount = 0; var hCount = 0; var oneHalfCount = 0; var dCount = 0; var aCount = 0; var fCount = 0; var lCount = 0; var uCount = 0
         var totalOt = 0.0; var totalFine = 0.0
         val staffLines = mutableListOf<String>()
 
@@ -3047,6 +3053,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             when (code) {
                 "P" -> pCount++
                 "H" -> hCount++
+                "1.5", "1½" -> oneHalfCount++
                 "D" -> dCount++
                 "A" -> aCount++
                 "F" -> fCount++
@@ -3061,6 +3068,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                 val badge = when (code) {
                     "P" -> "🟢 P"
                     "H" -> "🟡 H"
+                    "1.5", "1½" -> "🔷 1½"
                     "D" -> "🟣 D"
                     "A" -> "🔴 A"
                     "F" -> "🔵 F"
@@ -3084,7 +3092,9 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
 
         val displayDate = formatDateDisplay(dateIso)
         val reportTitle = "${cfg.reportTitle.ifBlank { "Daily Attendance Report" }} — $displayDate"
-        val summaryLine = "Total: ${comp.staff.size} | 🟢 P: $pCount | 🟡 H: $hCount | 🟣 D: $dCount | 🔴 A: $aCount" +
+        val summaryLine = "Total: ${comp.staff.size} | 🟢 P: $pCount | 🟡 H: $hCount" +
+            (if (oneHalfCount > 0) " | 🔷 1½: $oneHalfCount" else "") +
+            " | 🟣 D: $dCount | 🔴 A: $aCount" +
             (if (fCount > 0) " | 🔵 F: $fCount" else "") +
             (if (lCount > 0) " | 🟠 L: $lCount" else "") +
             (if (uCount > 0) " | ⚪ Unmarked: $uCount" else "")

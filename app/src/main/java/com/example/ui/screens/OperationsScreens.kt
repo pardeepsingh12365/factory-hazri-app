@@ -130,6 +130,7 @@ import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.PinkBroadcast
 import com.example.ui.theme.PurpleAdmin
 import com.example.ui.theme.RoseAbsent
+import com.example.ui.theme.TealWork
 import kotlinx.coroutines.delay
 
 @Composable
@@ -739,7 +740,7 @@ fun SettingsScreen(
         if (!state.isDevRole) showDevPublishUpdate = false
     }
     var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
-    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.8") }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.9") }
     var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
     var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
 
@@ -886,7 +887,7 @@ fun SettingsScreen(
                 Icon(Icons.Filled.MyLocation, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(20.dp))
                 Column {
                     Text("Background Geo & Alerts", style = MaterialTheme.typography.titleSmall)
-                    Text("Low-battery OS geofence + 10m Doze-safe check & broadcast alerts", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                    Text("Google Play Geofence (no persistent location icon, ultra-low battery)", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
                     val geoSummary = remember(permTick) { com.example.util.getLastGeoTriggerSummary(context) }
                     Text(geoSummary, style = MaterialTheme.typography.labelSmall, color = EmeraldPresent)
                 }
@@ -956,14 +957,16 @@ fun SettingsScreen(
             }
             OutlinedButton(
                 onClick = {
+                    val geo = state.activeCompany.geoFence
+                    com.example.util.registerGeoProximityAlert(context, geo.lat, geo.lng, geo.radiusMeters, force = true)
                     com.example.util.startBackgroundSyncService(context)
                     permTick++
-                    viewModel.showToast("Background tracking service started")
+                    viewModel.showToast("Google Play Geofence re-registered!")
                 },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_restart_bg_service_btn")
             ) {
-                Text("Start / Refresh Background Service", fontWeight = FontWeight.Bold, color = CobaltPrimary)
+                Text("Re-Register Play Geofence & Alerts", fontWeight = FontWeight.Bold, color = CobaltPrimary)
             }
         }
     }
@@ -1854,6 +1857,7 @@ fun ReportsScreen(state: FactoryHazriUiState, copy: AppCopy, viewModel: FactoryH
     }
     val totalP = staffStatsList.sumOf { it.second.present }
     val totalA = staffStatsList.sumOf { it.second.absent }
+    val totalOneHalf = staffStatsList.sumOf { it.second.oneHalf }
     val totalD = staffStatsList.sumOf { it.second.doubleShift }
     val totalH = staffStatsList.sumOf { it.second.halfDay }
     val totalOt = staffStatsList.sumOf { it.second.otHours }
@@ -1877,11 +1881,12 @@ fun ReportsScreen(state: FactoryHazriUiState, copy: AppCopy, viewModel: FactoryH
                     fontFamily = JetBrainsMono
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LightStatChip(value = totalP.toString(), label = "Total P", color = EmeraldPresent, modifier = Modifier.weight(1f))
-                LightStatChip(value = totalA.toString(), label = "Total A", color = RoseAbsent, modifier = Modifier.weight(1f))
-                LightStatChip(value = totalD.toString(), label = "Total D", color = IndigoAccent, modifier = Modifier.weight(1f))
-                LightStatChip(value = totalH.toString(), label = "Total H", color = AmberHalf, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                LightStatChip(value = totalP.toString(), label = "P", color = EmeraldPresent, modifier = Modifier.weight(1f))
+                LightStatChip(value = totalA.toString(), label = "A", color = RoseAbsent, modifier = Modifier.weight(1f))
+                LightStatChip(value = totalOneHalf.toString(), label = "1½", color = TealWork, modifier = Modifier.weight(1f))
+                LightStatChip(value = totalD.toString(), label = "D", color = IndigoAccent, modifier = Modifier.weight(1f))
+                LightStatChip(value = totalH.toString(), label = "H", color = AmberHalf, modifier = Modifier.weight(1f))
                 val otTxt = if (totalOt % 1.0 == 0.0) "${totalOt.toInt()}h" else "${totalOt}h"
                 LightStatChip(value = otTxt, label = "OT", color = CobaltPrimary, modifier = Modifier.weight(1f))
             }
@@ -1937,9 +1942,10 @@ fun ReportsScreen(state: FactoryHazriUiState, copy: AppCopy, viewModel: FactoryH
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "View staff report", tint = semantic.mutedText)
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         LightStatChip(value = stats.present.toString(), label = "P", color = EmeraldPresent, modifier = Modifier.weight(1f))
                         LightStatChip(value = stats.absent.toString(), label = "A", color = RoseAbsent, modifier = Modifier.weight(1f))
+                        LightStatChip(value = stats.oneHalf.toString(), label = "1½", color = TealWork, modifier = Modifier.weight(1f))
                         LightStatChip(value = stats.doubleShift.toString(), label = "D", color = IndigoAccent, modifier = Modifier.weight(1f))
                         LightStatChip(value = stats.halfDay.toString(), label = "H", color = AmberHalf, modifier = Modifier.weight(1f))
                         val otTxt = if (stats.otHours % 1.0 == 0.0) "${stats.otHours.toInt()}h" else "${stats.otHours}h"

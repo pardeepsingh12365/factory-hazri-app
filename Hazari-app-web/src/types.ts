@@ -23,7 +23,7 @@ export type GateStep =
   | 'select_company'
   | 'app';
 
-export type AttendanceStatus = 'P' | 'H' | 'D' | 'A' | '';
+export type AttendanceStatus = 'P' | 'H' | '1.5' | 'D' | 'A' | '';
 
 export interface UserProfile {
   uid: string;
@@ -205,6 +205,7 @@ export interface StaffSummary {
   staffId: string;
   present: number;
   absent: number;
+  oneHalf: number;
   doubleShift: number;
   halfDay: number;
   otHours: number;
@@ -221,6 +222,7 @@ export interface CompanySummary {
   markedToday: number;
   present: number;
   absent: number;
+  oneHalf: number;
   doubleShift: number;
   halfDay: number;
   otHours: number;

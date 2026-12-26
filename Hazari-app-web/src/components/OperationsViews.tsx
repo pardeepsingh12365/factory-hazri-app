@@ -276,6 +276,7 @@ export const ReportsView: React.FC<{
           <StatChip label="Total Staff" value={summary.totalStaff} tone="brand" />
           <StatChip label="Present (P)" value={summary.present} tone="emerald" />
           <StatChip label="Half Day (H)" value={summary.halfDay} tone="amber" />
+          <StatChip label="1½ Shift" value={summary.oneHalf} tone="teal" />
           <StatChip label="Double (D)" value={summary.doubleShift} tone="indigo" />
           <StatChip label="Absent (A)" value={summary.absent} tone="rose" />
           <StatChip label="Total OT" value={`${summary.otHours}h`} tone="neutral" />
@@ -338,6 +339,9 @@ export const ReportsView: React.FC<{
                       </span>
                       <span className="rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-2 py-0.5">
                         H:{s.halfDay}
+                      </span>
+                      <span className="rounded bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 px-2 py-0.5">
+                        1½:{s.oneHalf}
                       </span>
                       <span className="rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 px-2 py-0.5">
                         D:{s.doubleShift}
@@ -1029,7 +1033,7 @@ export const SettingsView: React.FC<{
 
                 <div className="border-t border-emerald-200/70 dark:border-emerald-900/50 pt-2 divide-y divide-emerald-100/70 dark:divide-emerald-900/40">
                   {renderToggleRow(
-                    'Include Summary Counts (P/H/D/A)',
+                    'Include Summary Counts (P/H/1½/D/A)',
                     whConfig.reportIncludeSummary,
                     (v) => setWh('reportIncludeSummary', v)
                   )}
@@ -1119,7 +1123,7 @@ export const SettingsView: React.FC<{
 
                 <div className="border-t border-indigo-200/70 dark:border-indigo-900/50 pt-2 divide-y divide-indigo-100/70 dark:divide-indigo-900/40">
                   {renderToggleRow(
-                    'Attendance Changes (P/H/D/A)',
+                    'Attendance Changes (P/H/1½/D/A)',
                     whConfig.notifyAttendance,
                     (v) => setWh('notifyAttendance', v)
                   )}

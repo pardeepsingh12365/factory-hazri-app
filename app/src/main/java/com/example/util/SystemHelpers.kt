@@ -22,14 +22,17 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.service.BackgroundSyncService
 import com.example.service.GeoFenceReceiver
+import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofencingRequest
+import com.google.android.gms.location.LocationServices
 import java.util.concurrent.atomic.AtomicBoolean
 
 const val BROADCAST_CHANNEL_ID = "factory_hazri_broadcasts"
 const val BACKGROUND_SERVICE_CHANNEL_ID = "factory_hazri_background"
 const val ACTION_GEO_PROXIMITY = "com.example.action.GEO_PROXIMITY"
 const val ACTION_GEO_PERIODIC_CHECK = "com.example.action.GEO_PERIODIC_CHECK"
+private const val GEOFENCE_REQUEST_ID = "factory_hazri_site"
 private const val REQ_GEO_PROXIMITY = 6101
 private const val REQ_GEO_PERIODIC = 6102
 private const val PREF_GEO_KEY = "hazari_geo_alert_state"
@@ -69,15 +72,22 @@ fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     return pm.isIgnoringBatteryOptimizations(context.packageName)
 }
 
+/**
+ * Starts event-driven background monitoring WITHOUT any 24/7 location foreground service!
+ * - Geofencing is offloaded to Google Play Services (zero persistent location notification/icon).
+ * - Broadcasts are polled lightly every 15 minutes via Doze-safe AlarmManager (HTTP only).
+ */
 fun startBackgroundSyncService(context: Context) {
     try {
         ensureNotificationChannel(context)
-        schedulePeriodicGeoAlarm(context)
-        val intent = Intent(context, BackgroundSyncService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.startForegroundService(context, intent)
-        } else {
-            context.startService(intent)
+        schedulePeriodicGeoAlarm(context, delayMs = 15 * 60_000L)
+        // Re-register cached geofence coordinates if available
+        val prefs = context.getSharedPreferences(PREF_GEO_KEY, Context.MODE_PRIVATE)
+        val lat = prefs.getString("lat", null)?.toDoubleOrNull()
+        val lng = prefs.getString("lng", null)?.toDoubleOrNull()
+        val rad = prefs.getInt("radius", 150)
+        if (lat != null && lng != null && (lat != 0.0 || lng != 0.0)) {
+            registerGeoProximityAlert(context, lat, lng, rad, force = false)
         }
     } catch (_: Exception) {
     }
@@ -87,7 +97,6 @@ fun stopBackgroundSyncService(context: Context) {
     try {
         cancelGeoProximityAlert(context)
         cancelPeriodicGeoAlarm(context)
-        context.stopService(Intent(context, BackgroundSyncService::class.java))
     } catch (_: Exception) {
     }
 }
@@ -96,7 +105,7 @@ private fun geoProximityPendingIntent(context: Context): PendingIntent {
     val intent = Intent(context, GeoFenceReceiver::class.java).apply {
         action = ACTION_GEO_PROXIMITY
     }
-    // FLAG_MUTABLE is required on Android 12+ so LocationManager can attach KEY_PROXIMITY_ENTERING
+    // FLAG_MUTABLE is required on Android 12+ so Play Services / LocationManager can fill event extras
     val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
     } else {
@@ -117,6 +126,11 @@ private fun geoPeriodicPendingIntent(context: Context): PendingIntent {
     )
 }
 
+/**
+ * Registers the factory boundary directly with Google Play Services GeofencingClient
+ * (same ultra-low-battery fused cell+Wi-Fi+motion geofencing used by Google Maps & Reminders).
+ * Falls back to OS LocationManager.addProximityAlert only if Play Services is unavailable.
+ */
 @SuppressLint("MissingPermission")
 fun registerGeoProximityAlert(
     context: Context,
@@ -127,17 +141,80 @@ fun registerGeoProximityAlert(
 ) {
     if (!hasLocationPermission(context)) return
     if (lat == 0.0 && lng == 0.0) return
-    val safeRadius = radiusMeters.coerceIn(75, 5000).toFloat()
+    val safeRadius = radiusMeters.coerceIn(100, 5000).toFloat()
     val sig = "${"%.5f".format(java.util.Locale.ENGLISH, lat)},${"%.5f".format(java.util.Locale.ENGLISH, lng)},${safeRadius.toInt()}"
     val prefs = context.getSharedPreferences(PREF_GEO_KEY, Context.MODE_PRIVATE)
-    if (!force && prefs.getString("sig", "") == sig) return
+    if (!force && prefs.getString("sig", "") == sig && prefs.getString("engine", "") == "PlayGeofence") {
+        return
+    }
+
+    prefs.edit()
+        .putString("lat", lat.toString())
+        .putString("lng", lng.toString())
+        .putInt("radius", safeRadius.toInt())
+        .apply()
+
+    val appCtx = context.applicationContext
+    val pi = geoProximityPendingIntent(appCtx)
+
+    try {
+        val geofencingClient = LocationServices.getGeofencingClient(appCtx)
+        val geofence = Geofence.Builder()
+            .setRequestId(GEOFENCE_REQUEST_ID)
+            .setCircularRegion(lat, lng, safeRadius)
+            .setExpirationDuration(Geofence.NEVER_EXPIRE)
+            .setTransitionTypes(
+                Geofence.GEOFENCE_TRANSITION_ENTER or
+                    Geofence.GEOFENCE_TRANSITION_DWELL or
+                    Geofence.GEOFENCE_TRANSITION_EXIT
+            )
+            .setLoiteringDelay(60_000) // Confirm dwell inside site for 1 min
+            .setNotificationResponsiveness(5_000) // Low-latency trigger hint (5s)
+            .build()
+
+        val request = GeofencingRequest.Builder()
+            .setInitialTrigger(
+                GeofencingRequest.INITIAL_TRIGGER_ENTER or
+                    GeofencingRequest.INITIAL_TRIGGER_DWELL
+            )
+            .addGeofence(geofence)
+            .build()
+
+        geofencingClient.removeGeofences(listOf(GEOFENCE_REQUEST_ID))
+            .addOnCompleteListener {
+                geofencingClient.addGeofences(request, pi)
+                    .addOnSuccessListener {
+                        prefs.edit()
+                            .putString("sig", sig)
+                            .putString("engine", "PlayGeofence")
+                            .putLong("registeredAt", System.currentTimeMillis())
+                            .apply()
+                    }
+                    .addOnFailureListener {
+                        registerLegacyProximityFallback(appCtx, lat, lng, safeRadius, sig, pi)
+                    }
+            }
+    } catch (_: Exception) {
+        registerLegacyProximityFallback(appCtx, lat, lng, safeRadius, sig, pi)
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun registerLegacyProximityFallback(
+    context: Context,
+    lat: Double,
+    lng: Double,
+    radiusMeters: Float,
+    sig: String,
+    pi: PendingIntent
+) {
     try {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val pi = geoProximityPendingIntent(context)
         runCatching { lm.removeProximityAlert(pi) }
-        lm.addProximityAlert(lat, lng, safeRadius, -1L, pi)
-        prefs.edit()
+        lm.addProximityAlert(lat, lng, radiusMeters, -1L, pi)
+        context.getSharedPreferences(PREF_GEO_KEY, Context.MODE_PRIVATE).edit()
             .putString("sig", sig)
+            .putString("engine", "OSProximity")
             .putLong("registeredAt", System.currentTimeMillis())
             .apply()
     } catch (_: Exception) {
@@ -146,15 +223,20 @@ fun registerGeoProximityAlert(
 
 @SuppressLint("MissingPermission")
 fun cancelGeoProximityAlert(context: Context) {
+    val appCtx = context.applicationContext
     try {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        runCatching { lm.removeProximityAlert(geoProximityPendingIntent(context)) }
-        context.getSharedPreferences(PREF_GEO_KEY, Context.MODE_PRIVATE).edit().clear().apply()
+        val pi = geoProximityPendingIntent(appCtx)
+        runCatching { LocationServices.getGeofencingClient(appCtx).removeGeofences(listOf(GEOFENCE_REQUEST_ID)) }
+        runCatching {
+            val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            lm.removeProximityAlert(pi)
+        }
+        appCtx.getSharedPreferences(PREF_GEO_KEY, Context.MODE_PRIVATE).edit().clear().apply()
     } catch (_: Exception) {
     }
 }
 
-fun schedulePeriodicGeoAlarm(context: Context, delayMs: Long = 10 * 60_000L) {
+fun schedulePeriodicGeoAlarm(context: Context, delayMs: Long = 15 * 60_000L) {
     try {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = geoPeriodicPendingIntent(context)
@@ -176,115 +258,20 @@ fun cancelPeriodicGeoAlarm(context: Context) {
     }
 }
 
-/**
- * Low-battery single-shot balanced location check:
- * 1. Returns any recent (< 3 min) lastKnownLocation immediately.
- * 2. Otherwise asks NETWORK_PROVIDER first (fast indoors, very low battery), falling back to GPS_PROVIDER.
- * 3. Immediately unregisters after one fix or timeout — never holds the GPS radio open continuously.
- */
-@SuppressLint("MissingPermission")
-fun fetchSingleBalancedLocation(
-    context: Context,
-    timeoutMs: Long = 10_000L,
-    onResult: (Location?) -> Unit
-) {
-    if (!hasLocationPermission(context)) {
-        onResult(null)
-        return
-    }
-    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-    if (lm == null) {
-        onResult(null)
-        return
-    }
-    val providers = runCatching { lm.getProviders(true) }.getOrDefault(emptyList())
-    var recentBest: Location? = null
-    for (p in providers) {
-        val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull() ?: continue
-        val ageMs = System.currentTimeMillis() - loc.time
-        if (ageMs < 3 * 60_000L) {
-            if (recentBest == null || loc.accuracy < recentBest.accuracy) {
-                recentBest = loc
-            }
-        }
-    }
-    if (recentBest != null && recentBest.accuracy <= 120f) {
-        onResult(recentBest)
-        return
-    }
-
-    val chosenProvider = when {
-        providers.contains(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-        providers.contains(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-        else -> null
-    }
-    if (chosenProvider == null) {
-        onResult(recentBest)
-        return
-    }
-
-    val delivered = AtomicBoolean(false)
-    val mainHandler = Handler(Looper.getMainLooper())
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val cancellation = android.os.CancellationSignal()
-        mainHandler.postDelayed({
-            if (delivered.compareAndSet(false, true)) {
-                runCatching { cancellation.cancel() }
-                onResult(recentBest)
-            }
-        }, timeoutMs)
-        try {
-            lm.getCurrentLocation(
-                chosenProvider,
-                cancellation,
-                ContextCompat.getMainExecutor(context)
-            ) { loc ->
-                if (delivered.compareAndSet(false, true)) {
-                    onResult(loc ?: recentBest)
-                }
-            }
-        } catch (_: Exception) {
-            if (delivered.compareAndSet(false, true)) onResult(recentBest)
-        }
-        return
-    }
-
-    val listener = object : LocationListener {
-        override fun onLocationChanged(location: Location) {
-            if (delivered.compareAndSet(false, true)) {
-                runCatching { lm.removeUpdates(this) }
-                onResult(location)
-            }
-        }
-
-        @Deprecated("Deprecated in Java")
-        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-        override fun onProviderEnabled(provider: String) {}
-        override fun onProviderDisabled(provider: String) {}
-    }
-    mainHandler.post {
-        try {
-            lm.requestLocationUpdates(chosenProvider, 0L, 0f, listener, Looper.getMainLooper())
-            mainHandler.postDelayed({
-                if (delivered.compareAndSet(false, true)) {
-                    runCatching { lm.removeUpdates(listener) }
-                    onResult(recentBest)
-                }
-            }, timeoutMs)
-        } catch (_: Exception) {
-            if (delivered.compareAndSet(false, true)) onResult(recentBest)
-        }
-    }
-}
-
 fun getLastGeoTriggerSummary(context: Context): String {
     val prefs = context.getSharedPreferences(PREF_GEO_KEY, Context.MODE_PRIVATE)
+    val engine = prefs.getString("engine", "").orEmpty()
     val sig = prefs.getString("sig", "").orEmpty()
     val lastCheck = prefs.getString("lastCheck", "").orEmpty()
     return buildString {
-        append(if (sig.isNotBlank()) "OS Geofence: Active" else "OS Geofence: Waiting for site")
-        if (lastCheck.isNotBlank()) append(" • Last check: $lastCheck")
+        append(
+            when {
+                engine == "PlayGeofence" && sig.isNotBlank() -> "Google Play Geofence: Active (Idle 0%)"
+                sig.isNotBlank() -> "OS Geofence: Active"
+                else -> "Geofence: Waiting for site coordinates"
+            }
+        )
+        if (lastCheck.isNotBlank()) append("\nLast event: $lastCheck")
     }
 }
 
@@ -312,6 +299,42 @@ fun readCurrentGpsLocation(
         return
     }
     try {
+        // Use Play Services FusedLocationProvider first for fast, accurate one-shot fix
+        val fused = LocationServices.getFusedLocationProviderClient(context)
+        val delivered = AtomicBoolean(false)
+        val mainHandler = Handler(Looper.getMainLooper())
+        mainHandler.postDelayed({
+            if (delivered.compareAndSet(false, true)) {
+                readLegacySingleLocation(context, onResult, onError)
+            }
+        }, 4_000L)
+
+        fused.getCurrentLocation(
+            com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+            null
+        ).addOnSuccessListener { loc ->
+            if (loc != null && delivered.compareAndSet(false, true)) {
+                val lat = "%.6f".format(java.util.Locale.ENGLISH, loc.latitude).toDouble()
+                val lng = "%.6f".format(java.util.Locale.ENGLISH, loc.longitude).toDouble()
+                onResult(lat, lng)
+            }
+        }.addOnFailureListener {
+            if (delivered.compareAndSet(false, true)) {
+                readLegacySingleLocation(context, onResult, onError)
+            }
+        }
+    } catch (_: Exception) {
+        readLegacySingleLocation(context, onResult, onError)
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun readLegacySingleLocation(
+    context: Context,
+    onResult: (lat: Double, lng: Double) -> Unit,
+    onError: (String) -> Unit
+) {
+    try {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val providers = lm.getProviders(true)
         var best: Location? = null
@@ -322,8 +345,8 @@ fun readCurrentGpsLocation(
             }
         }
         val activeProvider = when {
-            providers.contains(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
             providers.contains(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            providers.contains(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
             else -> null
         }
 
@@ -340,7 +363,7 @@ fun readCurrentGpsLocation(
                 val lng = "%.6f".format(java.util.Locale.ENGLISH, best.longitude).toDouble()
                 onResult(lat, lng)
             } else {
-                onError("GPS is turned off. Enable Location Services on your phone.")
+                onError("Location is turned off. Enable Location Services on your phone.")
             }
             return
         }
@@ -362,13 +385,13 @@ fun readCurrentGpsLocation(
             override fun onProviderDisabled(provider: String) {
                 if (!delivered && best == null) {
                     delivered = true
-                    onError("GPS disabled. Please turn on Location.")
+                    onError("Location disabled. Please turn on Location.")
                 }
             }
         }
 
         lm.requestLocationUpdates(activeProvider, 0L, 0f, listener, Looper.getMainLooper())
-        android.os.Handler(Looper.getMainLooper()).postDelayed({
+        Handler(Looper.getMainLooper()).postDelayed({
             if (!delivered) {
                 delivered = true
                 runCatching { lm.removeUpdates(listener) }
@@ -377,12 +400,12 @@ fun readCurrentGpsLocation(
                     val lng = "%.6f".format(java.util.Locale.ENGLISH, best.longitude).toDouble()
                     onResult(lat, lng)
                 } else {
-                    onError("Unable to get GPS fix. Move outdoors or enter coordinates manually.")
+                    onError("Unable to get location fix. Move outdoors or enter coordinates manually.")
                 }
             }
         }, 7000L)
     } catch (e: Exception) {
-        onError("GPS error: ${e.message ?: "Unavailable"}")
+        onError("Location error: ${e.message ?: "Unavailable"}")
     }
 }
 
@@ -399,10 +422,10 @@ fun ensureNotificationChannel(context: Context) {
         }
         val bgChannel = NotificationChannel(
             BACKGROUND_SERVICE_CHANNEL_ID,
-            "Background Geo & Alert Sync",
+            "Background Alerts",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps live geo-fence attendance and instant broadcasts active in the background"
+            description = "Low-priority channel for background alerts"
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)

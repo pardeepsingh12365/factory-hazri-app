@@ -135,6 +135,7 @@ export const DashboardView: React.FC<{
           onClick={() => onNavigate('reports')}
         />
         <StatChip label="Half Day (H)" value={summary.halfDay} tone="amber" />
+        <StatChip label="1½ Shift" value={summary.oneHalf} tone="teal" />
         <StatChip label="Double (D)" value={summary.doubleShift} tone="indigo" />
         <StatChip label="Total OT" value={`${summary.otHours}h`} tone="neutral" />
         <StatChip
@@ -152,7 +153,7 @@ export const DashboardView: React.FC<{
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {[
             {
-              label: 'Attendance (P/H/D/A)',
+              label: 'Attendance (P/H/1½/D/A)',
               sub: 'Mark daily hazri',
               icon: CalendarDays,
               screen: 'attendance' as AppScreen,
@@ -266,7 +267,7 @@ export const DashboardView: React.FC<{
   );
 };
 
-// --- Attendance View (P / H / D / A) ---
+// --- Attendance View (P / H / 1½ / D / A) ---
 
 export const AttendanceView: React.FC<{
   company: Company;
@@ -318,20 +319,23 @@ export const AttendanceView: React.FC<{
     let marked = 0;
     let p = 0;
     let h = 0;
+    let oneHalf = 0;
     let d = 0;
     let a = 0;
     let ot = 0;
     company.staff.forEach((st) => {
       const rec = dayMap[st.id];
-      if (!rec?.status) return;
+      const stCode = (rec?.status || '').toString().trim().toUpperCase();
+      if (!stCode) return;
       marked++;
-      if (rec.status === 'P') p++;
-      else if (rec.status === 'H') h++;
-      else if (rec.status === 'D') d++;
-      else if (rec.status === 'A') a++;
+      if (stCode === 'P') p++;
+      else if (stCode === 'H') h++;
+      else if (stCode === '1.5' || stCode === '1½') oneHalf++;
+      else if (stCode === 'D') d++;
+      else if (stCode === 'A') a++;
       ot += Number(rec.ot || 0);
     });
-    return { marked, p, h, d, a, ot: Math.round(ot * 10) / 10 };
+    return { marked, p, h, oneHalf, d, a, ot: Math.round(ot * 10) / 10 };
   }, [company.staff, dayMap]);
 
   const filtered = useMemo(() => {
@@ -348,7 +352,8 @@ export const AttendanceView: React.FC<{
   const openEdit = (st: StaffMember) => {
     const rec = dayMap[st.id];
     setEditStaff(st);
-    setDStatus((rec?.status as AttendanceStatus) || 'P');
+    const rawSt = (rec?.status || '').toString().trim();
+    setDStatus((rawSt === '1½' ? '1.5' : (rawSt as AttendanceStatus)) || 'P');
     setDOt(String(rec?.ot ?? 0));
     setDFine(String(rec?.fine ?? 0));
     setDEntry(rec?.entryTime || st.shiftStart || '09:00');
@@ -403,7 +408,7 @@ export const AttendanceView: React.FC<{
         <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">
           Attendance Summary • {formatDateDisplay(selectedDate)}
         </div>
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+        <div className="grid grid-cols-3 sm:grid-cols-7 gap-2">
           <StatChip
             label="Marked"
             value={`${daySummary.marked}/${company.staff.length}`}
@@ -411,6 +416,7 @@ export const AttendanceView: React.FC<{
           />
           <StatChip label="P" value={daySummary.p} tone="emerald" />
           <StatChip label="H" value={daySummary.h} tone="amber" />
+          <StatChip label="1½" value={daySummary.oneHalf} tone="teal" />
           <StatChip label="D" value={daySummary.d} tone="indigo" />
           <StatChip label="A" value={daySummary.a} tone="rose" />
           <StatChip label="OT" value={`${daySummary.ot}h`} tone="neutral" />
@@ -468,9 +474,11 @@ export const AttendanceView: React.FC<{
                   )}
                 </div>
 
-                <div className="mt-3 grid grid-cols-4 gap-2">
-                  {(['P', 'H', 'D', 'A'] as AttendanceStatus[]).map((code) => {
-                    const active = activeStatus === code;
+                <div className="mt-3 grid grid-cols-5 gap-1.5 sm:gap-2">
+                  {(['P', 'H', '1.5', 'D', 'A'] as AttendanceStatus[]).map((code) => {
+                    const normActive =
+                      activeStatus === '1½' ? '1.5' : activeStatus;
+                    const active = normActive === code;
                     const cls =
                       code === 'P'
                         ? active
@@ -480,6 +488,10 @@ export const AttendanceView: React.FC<{
                         ? active
                           ? 'bg-amber-500 text-white border-amber-500'
                           : 'bg-amber-50/70 text-amber-700 border-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-900'
+                        : code === '1.5'
+                        ? active
+                          ? 'bg-teal-600 text-white border-teal-600'
+                          : 'bg-teal-50/70 text-teal-700 border-teal-200 dark:bg-teal-950/30 dark:text-teal-300 dark:border-teal-900'
                         : code === 'D'
                         ? active
                           ? 'bg-indigo-600 text-white border-indigo-600'
@@ -488,14 +500,17 @@ export const AttendanceView: React.FC<{
                         ? 'bg-rose-600 text-white border-rose-600'
                         : 'bg-rose-50/70 text-rose-700 border-rose-200 dark:bg-rose-950/30 dark:text-rose-300 dark:border-rose-900';
 
-                    const label =
+                    const shortLabel = code === '1.5' ? '1½' : code;
+                    const fullSuffix =
                       code === 'P'
-                        ? 'P • Present'
+                        ? ' • Present'
                         : code === 'H'
-                        ? 'H • Half'
+                        ? ' • Half'
+                        : code === '1.5'
+                        ? ' • 1.5x'
                         : code === 'D'
-                        ? 'D • Double'
-                        : 'A • Absent';
+                        ? ' • Double'
+                        : ' • Absent';
                     return (
                       <button
                         key={code}
@@ -504,7 +519,8 @@ export const AttendanceView: React.FC<{
                         onClick={() => onMarkStatus(st.id, code)}
                         className={`tap-target rounded-xl border text-xs font-extrabold transition disabled:opacity-50 ${cls}`}
                       >
-                        {label}
+                        {shortLabel}
+                        <span className="hidden sm:inline">{fullSuffix}</span>
                       </button>
                     );
                   })}
@@ -569,19 +585,21 @@ export const AttendanceView: React.FC<{
           >
             <div>
               <label className="block text-xs font-semibold mb-1.5">Status</label>
-              <div className="grid grid-cols-4 gap-2">
-                {(['P', 'H', 'D', 'A'] as AttendanceStatus[]).map((c) => (
+              <div className="grid grid-cols-5 gap-2">
+                {(['P', 'H', '1.5', 'D', 'A'] as AttendanceStatus[]).map((c) => (
                   <button
                     key={c}
                     type="button"
                     onClick={() => setDStatus(c)}
                     className={`tap-target rounded-xl border text-xs font-bold ${
                       dStatus === c
-                        ? 'bg-brand-600 text-white border-brand-600'
+                        ? c === '1.5'
+                          ? 'bg-teal-600 text-white border-teal-600'
+                          : 'bg-brand-600 text-white border-brand-600'
                         : 'border-slate-300 dark:border-slate-700'
                     }`}
                   >
-                    {c}
+                    {c === '1.5' ? '1½' : c}
                   </button>
                 ))}
               </div>
@@ -765,7 +783,7 @@ export const StaffListView: React.FC<{
                 <button
                   type="button"
                   onClick={() => onOpenStaff(st.id)}
-                  className="grid grid-cols-4 gap-1.5 text-center text-[11px]"
+                  className="grid grid-cols-5 gap-1.5 text-center text-[11px]"
                 >
                   <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 py-1 font-bold">
                     P:{sum.present}
@@ -773,10 +791,13 @@ export const StaffListView: React.FC<{
                   <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 py-1 font-bold">
                     H:{sum.halfDay}
                   </div>
+                  <div className="rounded-lg bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 py-1 font-bold">
+                    1½:{sum.oneHalf}
+                  </div>
                   <div className="rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 py-1 font-bold">
                     D:{sum.doubleShift}
                   </div>
-                  <div className="rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 py-1 font-mono font-bold">
+                  <div className="rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 py-1 font-mono font-bold truncate px-1">
                     {formatInr(sum.netPayable)}
                   </div>
                 </button>
@@ -1122,9 +1143,10 @@ export const StaffProfileView: React.FC<{
         </div>
 
         {/* Top Total Summary Grid */}
-        <div className="mt-4 grid grid-cols-3 sm:grid-cols-6 gap-2">
+        <div className="mt-4 grid grid-cols-3 sm:grid-cols-7 gap-2">
           <StatChip label="P" value={summary.present} tone="emerald" />
           <StatChip label="H" value={summary.halfDay} tone="amber" />
+          <StatChip label="1½" value={summary.oneHalf} tone="teal" />
           <StatChip label="D" value={summary.doubleShift} tone="indigo" />
           <StatChip label="A" value={summary.absent} tone="rose" />
           <StatChip label="OT" value={`${summary.otHours}h`} tone="neutral" />
@@ -1262,17 +1284,22 @@ export const StaffProfileView: React.FC<{
                     return <div key={cell.iso} className="h-12 sm:h-14" />;
                   }
                   const rec = company.attendance?.[cell.iso]?.[staff.id];
-                  const rawCode = (rec?.status || '').toUpperCase().trim();
-                  const code = rawCode
-                    ? rawCode[0]
-                    : Number(rec?.fine || 0) > 0
-                    ? 'F'
-                    : '';
+                  const rawCode = (rec?.status || '').toString().toUpperCase().trim();
+                  const code =
+                    rawCode === '1.5' || rawCode === '1½'
+                      ? '1½'
+                      : rawCode
+                      ? rawCode[0]
+                      : Number(rec?.fine || 0) > 0
+                      ? 'F'
+                      : '';
                   const toneClass =
                     code === 'P'
                       ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-600 dark:text-emerald-300'
                       : code === 'A'
                       ? 'bg-rose-500/15 border-rose-500/50 text-rose-600 dark:text-rose-300'
+                      : code === '1½'
+                      ? 'bg-teal-500/15 border-teal-500/50 text-teal-600 dark:text-teal-300'
                       : code === 'D'
                       ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-600 dark:text-indigo-300'
                       : code === 'H'
@@ -1298,7 +1325,13 @@ export const StaffProfileView: React.FC<{
                         {cell.day}
                       </span>
                       {code && (
-                        <span className="text-sm sm:text-base font-black font-mono mt-1">
+                        <span
+                          className={`${
+                            code === '1½'
+                              ? 'text-xs sm:text-sm'
+                              : 'text-sm sm:text-base'
+                          } font-black font-mono mt-1`}
+                        >
                           {code}
                         </span>
                       )}
@@ -1311,6 +1344,7 @@ export const StaffProfileView: React.FC<{
               <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 flex flex-wrap items-center justify-evenly gap-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
                 <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> P</span>
                 <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-rose-500" /> A</span>
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-teal-500" /> 1½</span>
                 <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-indigo-500" /> D</span>
                 <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> H</span>
                 <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> F</span>
@@ -1325,12 +1359,15 @@ export const StaffProfileView: React.FC<{
                 </div>
               ) : (
                 history.map(({ date, rec }) => {
-                  const st = rec?.status || '';
+                  const rawSt = (rec?.status || '').toString().trim();
+                  const st = rawSt === '1½' ? '1.5' : rawSt;
                   const badge =
                     st === 'P'
                       ? 'bg-emerald-600 text-white'
                       : st === 'H'
                       ? 'bg-amber-500 text-white'
+                      : st === '1.5'
+                      ? 'bg-teal-600 text-white'
                       : st === 'D'
                       ? 'bg-indigo-600 text-white'
                       : 'bg-rose-600 text-white';
@@ -1350,7 +1387,7 @@ export const StaffProfileView: React.FC<{
                       </div>
                       <div className="flex items-center gap-1.5">
                         {canManage && date <= getTodayIso() ? (
-                          (['P', 'H', 'D', 'A'] as AttendanceStatus[]).map((c) => (
+                          (['P', 'H', '1.5', 'D', 'A'] as AttendanceStatus[]).map((c) => (
                             <button
                               key={c}
                               type="button"
@@ -1362,14 +1399,14 @@ export const StaffProfileView: React.FC<{
                                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                               }`}
                             >
-                              {c}
+                              {c === '1.5' ? '1½' : c}
                             </button>
                           ))
                         ) : (
                           <span
                             className={`rounded-lg px-3 py-1.5 text-xs font-extrabold ${badge}`}
                           >
-                            {st}
+                            {st === '1.5' ? '1½' : st}
                           </span>
                         )}
                       </div>

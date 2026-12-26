@@ -823,6 +823,7 @@ export function App() {
           time: getNowTime(),
         };
         const stName = srv.staff.find((s) => s.id === staffId)?.name || staffId;
+        const statusDisp = status === '1.5' ? '1½' : status;
         return {
           ...srv,
           attendance: { ...srv.attendance, [dateIso]: day },
@@ -831,13 +832,13 @@ export function App() {
             'ATTENDANCE_MARKED',
             stName,
             actor,
-            `${dateIso}: ${status}`,
+            `${dateIso}: ${statusDisp}`,
             dateIso,
             getNowTime()
           ),
         };
       },
-      { successMsg: `Saved ${status} to Firestore.` }
+      { successMsg: `Saved ${status === '1.5' ? '1½' : status} to Firestore.` }
     );
   };
 
@@ -889,7 +890,7 @@ export function App() {
             'ATTENDANCE_DETAIL',
             stName,
             actor,
-            `${selectedDate}: ${patch.status} OT:${patch.ot}h Fine:${patch.fine}`,
+            `${selectedDate}: ${patch.status === '1.5' ? '1½' : patch.status} OT:${patch.ot}h Fine:${patch.fine}`,
             selectedDate,
             getNowTime()
           ),
@@ -1111,6 +1112,7 @@ export function App() {
     const dayMap = activeCompany.attendance?.[selectedDate] || {};
     let p = 0;
     let h = 0;
+    let oneHalf = 0;
     let d = 0;
     let a = 0;
     let f = 0;
@@ -1122,9 +1124,10 @@ export function App() {
 
     activeCompany.staff.forEach((st) => {
       const rec = dayMap[st.id];
-      const code = (rec?.status || '').toUpperCase().trim();
+      const code = (rec?.status || '').toString().toUpperCase().trim();
       if (code === 'P') p++;
       else if (code === 'H') h++;
+      else if (code === '1.5' || code === '1½') oneHalf++;
       else if (code === 'D') d++;
       else if (code === 'A') a++;
       else if (code === 'F') f++;
@@ -1143,6 +1146,8 @@ export function App() {
             ? '🟢 P'
             : code === 'H'
             ? '🟡 H'
+            : code === '1.5' || code === '1½'
+            ? '🔷 1½'
             : code === 'D'
             ? '🟣 D'
             : code === 'A'
@@ -1173,7 +1178,9 @@ export function App() {
 
     const displayDate = formatDateDisplay(selectedDate);
     const title = `${cfg.reportTitle || 'Daily Attendance Report'} — ${displayDate}`;
-    const summaryLine = `Total: ${activeCompany.staff.length} | 🟢 P: ${p} | 🟡 H: ${h} | 🟣 D: ${d} | 🔴 A: ${a}${
+    const summaryLine = `Total: ${activeCompany.staff.length} | 🟢 P: ${p} | 🟡 H: ${h}${
+      oneHalf ? ` | 🔷 1½: ${oneHalf}` : ''
+    } | 🟣 D: ${d} | 🔴 A: ${a}${
       f ? ` | 🔵 F: ${f}` : ''
     }${l ? ` | 🟠 L: ${l}` : ''}${u ? ` | ⚪ Unmarked: ${u}` : ''}`;
     const otFineLine = cfg.reportIncludeOtFine

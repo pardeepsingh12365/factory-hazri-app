@@ -1013,11 +1013,12 @@ fun buildSalarySlipSummary(company: Company): String {
     sb.appendLine("Generated: ${formatDateDisplay(getTodayIso())} ${getNowTime()}")
     sb.appendLine("--------------------------------------------------")
     company.staff.forEach { st ->
-        var p = 0; var d = 0; var h = 0; var ot = 0.0; var fine = 0.0
+        var p = 0; var oneHalf = 0; var d = 0; var h = 0; var ot = 0.0; var fine = 0.0
         company.attendance.values.forEach { day ->
             val rec = day[st.id] ?: return@forEach
             when (rec.status) {
                 "P" -> p++
+                "1.5", "1½" -> oneHalf++
                 "D" -> d++
                 "H" -> h++
             }
@@ -1026,7 +1027,7 @@ fun buildSalarySlipSummary(company: Company): String {
         }
         val adv = st.advances.sumOf { it.amount }
         val shiftHrs = calculateDutyHours(st.shiftStart, st.shiftEnd).coerceAtLeast(1.0)
-        val units = p + d * 2.0 + h * 0.5
+        val units = p + oneHalf * 1.5 + d * 2.0 + h * 0.5
         val earned: Double
         val otPay: Double
         if (st.salaryType == "daily") {
@@ -1039,7 +1040,7 @@ fun buildSalarySlipSummary(company: Company): String {
         }
         val net = (earned + otPay - fine - adv).coerceAtLeast(0.0)
         sb.appendLine("${st.name} (${st.role})")
-        sb.appendLine("  P:$p  D:$d  H:$h  OT:${ot}h | Earned: ${formatInr(earned)} + OT: ${formatInr(otPay)} - Fine: ${formatInr(fine)} - Adv: ${formatInr(adv)}")
+        sb.appendLine("  P:$p  1½:$oneHalf  D:$d  H:$h  OT:${ot}h | Earned: ${formatInr(earned)} + OT: ${formatInr(otPay)} - Fine: ${formatInr(fine)} - Adv: ${formatInr(adv)}")
         sb.appendLine("  Net Payable: ${formatInr(net)}")
     }
     return sb.toString()

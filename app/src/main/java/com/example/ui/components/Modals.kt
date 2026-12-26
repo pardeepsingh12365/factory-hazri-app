@@ -81,6 +81,7 @@ import com.example.ui.theme.AmberHalf
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.EmeraldPresent
 import com.example.ui.theme.IndigoDouble
+import com.example.ui.theme.TealWork
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.PurpleAdmin
@@ -132,8 +133,11 @@ fun statusColor(code: String): Color = when (code) {
     "A" -> RoseAbsent
     "D" -> IndigoDouble
     "H" -> AmberHalf
+    "1.5", "1½" -> TealWork
     else -> LocalSemanticColors.current.cardBorder
 }
+
+fun statusDisplayLabel(code: String): String = if (code == "1.5" || code == "1½") "1½" else code
 
 @Composable
 fun SurfaceCard(
@@ -173,8 +177,9 @@ fun StatusCodePill(
             .clickable(enabled = enabled, onClick = onClick)
     ) {
         Text(
-            text = code,
+            text = statusDisplayLabel(code),
             style = MaterialTheme.typography.labelLarge,
+            fontSize = if (code == "1.5" || code == "1½") 12.sp else 14.sp,
             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
         )
     }
@@ -222,9 +227,9 @@ fun AttendanceDetailDialog(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("P", "H", "D", "A").forEach { code ->
-                        val active = modal.status == code
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("P", "H", "1.5", "D", "A").forEach { code ->
+                        val active = modal.status == code || (code == "1.5" && modal.status == "1½")
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (active) statusColor(code) else semantic.inputBg,
@@ -236,7 +241,7 @@ fun AttendanceDetailDialog(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    code,
+                                    statusDisplayLabel(code),
                                     color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold
                                 )

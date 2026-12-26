@@ -186,9 +186,10 @@ fun HomeDashboardScreen(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SummaryStatChip(value = summary.present.toString(), label = "P", modifier = Modifier.weight(1f))
                 SummaryStatChip(value = summary.absent.toString(), label = "A", modifier = Modifier.weight(1f))
+                SummaryStatChip(value = summary.oneHalf.toString(), label = "1½", modifier = Modifier.weight(1f))
                 SummaryStatChip(value = summary.doubleShift.toString(), label = "D", modifier = Modifier.weight(1f))
                 SummaryStatChip(value = summary.halfDay.toString(), label = "H", modifier = Modifier.weight(1f))
                 val otLabel = if (summary.otHours % 1.0 == 0.0) "${summary.otHours.toInt()}h" else "${summary.otHours}h"
@@ -200,7 +201,7 @@ fun HomeDashboardScreen(
     // 2-Column Action Grid
     val tiles = if (state.isStaffRole) {
         listOf(
-            HomeTileData(AppScreen.SELF, copy.myAttendance, "P/H/D/A, In/Out & Advance", Icons.Filled.CalendarMonth, EmeraldPresent),
+            HomeTileData(AppScreen.SELF, copy.myAttendance, "P/H/1½/D/A, In/Out & Advance", Icons.Filled.CalendarMonth, EmeraldPresent),
             HomeTileData(AppScreen.WORK, "Work", "Assigned tasks", Icons.Filled.Work, TealWork),
             HomeTileData(AppScreen.BROADCAST, copy.broadcast, "Plant Alerts", Icons.Filled.Campaign, PinkBroadcast),
             HomeTileData(AppScreen.APPROVALS, copy.myApprovals, "Advance & Leave", Icons.Filled.CheckCircle, AmberHalf),
@@ -302,7 +303,7 @@ fun AttendanceScreen(
 
     val isAtToday = state.selectedDate >= getTodayIso()
     val daySummary = state.todaySummary
-    val markedCount = daySummary.present + daySummary.absent + daySummary.doubleShift + daySummary.halfDay
+    val markedCount = daySummary.present + daySummary.absent + daySummary.oneHalf + daySummary.doubleShift + daySummary.halfDay
     var showDatePicker by remember { mutableStateOf(false) }
 
     if (showDatePicker) {
@@ -413,9 +414,10 @@ fun AttendanceScreen(
                     color = CobaltPrimary
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 LightStatChip(value = daySummary.present.toString(), label = "P", color = EmeraldPresent, modifier = Modifier.weight(1f))
                 LightStatChip(value = daySummary.absent.toString(), label = "A", color = RoseAbsent, modifier = Modifier.weight(1f))
+                LightStatChip(value = daySummary.oneHalf.toString(), label = "1½", color = TealWork, modifier = Modifier.weight(1f))
                 LightStatChip(value = daySummary.doubleShift.toString(), label = "D", color = IndigoAccent, modifier = Modifier.weight(1f))
                 LightStatChip(value = daySummary.halfDay.toString(), label = "H", color = AmberHalf, modifier = Modifier.weight(1f))
                 val otTxt = if (daySummary.otHours % 1.0 == 0.0) "${daySummary.otHours.toInt()}h" else "${daySummary.otHours}h"
@@ -508,13 +510,13 @@ fun AttendanceScreen(
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("P", "H", "D", "A").forEach { code ->
+                    listOf("P", "H", "1.5", "D", "A").forEach { code ->
                         StatusCodePill(
                             code = code,
-                            selected = rec?.status == code,
+                            selected = rec?.status == code || (code == "1.5" && rec?.status == "1½"),
                             onClick = { viewModel.markAttendanceStatus(staff, code, state.selectedDate) }
                         )
                     }
@@ -882,9 +884,10 @@ fun StaffProfileScreen(
                     color = EmeraldPresent
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 LightStatChip(value = stats.present.toString(), label = "P", color = EmeraldPresent, modifier = Modifier.weight(1f))
                 LightStatChip(value = stats.absent.toString(), label = "A", color = RoseAbsent, modifier = Modifier.weight(1f))
+                LightStatChip(value = stats.oneHalf.toString(), label = "1½", color = TealWork, modifier = Modifier.weight(1f))
                 LightStatChip(value = stats.doubleShift.toString(), label = "D", color = IndigoAccent, modifier = Modifier.weight(1f))
                 LightStatChip(value = stats.halfDay.toString(), label = "H", color = AmberHalf, modifier = Modifier.weight(1f))
                 val otTxt = if (stats.otHours % 1.0 == 0.0) "${stats.otHours.toInt()}h" else "${stats.otHours}h"
@@ -1059,11 +1062,11 @@ fun StaffProfileScreen(
                                         color = semantic.mutedText
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    listOf("P", "H", "D", "A").forEach { code ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    listOf("P", "H", "1.5", "D", "A").forEach { code ->
                                         StatusCodePill(
                                             code = code,
-                                            selected = rec.status == code,
+                                            selected = rec.status == code || (code == "1.5" && rec.status == "1½"),
                                             enabled = state.canManage,
                                             onClick = { viewModel.markAttendanceStatus(staff, code, row.date) }
                                         )
@@ -1101,7 +1104,7 @@ fun StaffProfileScreen(
         "salary" -> {
             SurfaceCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SalaryLine("Earned (${stats.present}P / ${stats.doubleShift}D / ${stats.halfDay}H)", formatInr(stats.earned), EmeraldPresent)
+                    SalaryLine("Earned (${stats.present}P / ${stats.oneHalf}×1½ / ${stats.doubleShift}D / ${stats.halfDay}H)", formatInr(stats.earned), EmeraldPresent)
                     SalaryLine("OT Pay (${stats.otHours}h)", "+${formatInr(stats.otPay)}", CobaltPrimary)
                     SalaryLine("Fine", "-${formatInr(stats.fine)}", RoseAbsent)
                     SalaryLine(copy.advance, "-${formatInr(stats.totalAdvance)}", AmberHalf)
@@ -1270,6 +1273,7 @@ private fun AttendanceCalendarGrid(
                                 val rec = attendanceMap[dateIso]?.get(staffId)
                                 val rawStatus = rec?.status?.uppercase()?.trim().orEmpty()
                                 val displayCode = when {
+                                    rawStatus == "1.5" || rawStatus == "1½" -> "1½"
                                     rawStatus.isNotBlank() -> rawStatus.take(1)
                                     (rec?.fine ?: 0.0) > 0.0 -> "F"
                                     else -> ""
@@ -1277,6 +1281,7 @@ private fun AttendanceCalendarGrid(
                                 val cellColor = when (displayCode) {
                                     "P" -> EmeraldPresent
                                     "A" -> RoseAbsent
+                                    "1½" -> TealWork
                                     "D" -> IndigoAccent
                                     "H" -> AmberHalf
                                     "F" -> Color(0xFF0EA5E9)
@@ -1312,7 +1317,7 @@ private fun AttendanceCalendarGrid(
                                         if (displayCode.isNotBlank()) {
                                             Text(
                                                 text = displayCode,
-                                                fontSize = 15.sp,
+                                                fontSize = if (displayCode == "1½") 12.sp else 15.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontFamily = JetBrainsMono,
                                                 color = cellColor,
@@ -1329,7 +1334,7 @@ private fun AttendanceCalendarGrid(
                 }
             }
 
-            // Legend Row (P / A / D / H / F / L)
+            // Legend Row (P / A / 1½ / D / H / F / L)
             HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(top = 4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1338,6 +1343,7 @@ private fun AttendanceCalendarGrid(
                 listOf(
                     "P" to EmeraldPresent,
                     "A" to RoseAbsent,
+                    "1½" to TealWork,
                     "D" to IndigoAccent,
                     "H" to AmberHalf,
                     "F" to Color(0xFF0EA5E9),

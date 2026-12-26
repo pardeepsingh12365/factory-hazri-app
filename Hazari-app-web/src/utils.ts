@@ -216,6 +216,7 @@ export function computeStaffSummary(
 ): StaffSummary {
   let present = 0;
   let absent = 0;
+  let oneHalf = 0;
   let doubleShift = 0;
   let halfDay = 0;
   let otHours = 0;
@@ -225,10 +226,12 @@ export function computeStaffSummary(
     if (monthPrefix && !date.startsWith(monthPrefix)) return;
     const rec: AttendanceRecord | undefined = dayMap?.[staff.id];
     if (!rec) return;
-    if (rec.status === 'P') present++;
-    else if (rec.status === 'A') absent++;
-    else if (rec.status === 'D') doubleShift++;
-    else if (rec.status === 'H') halfDay++;
+    const stCode = (rec.status || '').toString().trim().toUpperCase();
+    if (stCode === 'P') present++;
+    else if (stCode === 'A') absent++;
+    else if (stCode === '1.5' || stCode === '1½') oneHalf++;
+    else if (stCode === 'D') doubleShift++;
+    else if (stCode === 'H') halfDay++;
     otHours += Number(rec.ot || 0);
     fine += Number(rec.fine || 0);
   });
@@ -238,7 +241,7 @@ export function computeStaffSummary(
     .reduce((sum, a) => sum + Number(a.amount || 0), 0);
 
   const shiftHrs = Math.max(1, calculateDutyHours(staff.shiftStart, staff.shiftEnd));
-  const units = present + doubleShift * 2 + halfDay * 0.5;
+  const units = present + oneHalf * 1.5 + doubleShift * 2 + halfDay * 0.5;
   let earned = 0;
   let otPay = 0;
   if (staff.salaryType === 'daily') {
@@ -254,6 +257,7 @@ export function computeStaffSummary(
     staffId: staff.id,
     present,
     absent,
+    oneHalf,
     doubleShift,
     halfDay,
     otHours: Math.round(otHours * 10) / 10,
@@ -274,6 +278,7 @@ export function computeCompanySummary(
   let markedToday = 0;
   let present = 0;
   let absent = 0;
+  let oneHalf = 0;
   let doubleShift = 0;
   let halfDay = 0;
   let otHours = 0;
@@ -289,6 +294,7 @@ export function computeCompanySummary(
     const s = computeStaffSummary(company, st);
     present += s.present;
     absent += s.absent;
+    oneHalf += s.oneHalf;
     doubleShift += s.doubleShift;
     halfDay += s.halfDay;
     otHours += s.otHours;
@@ -304,6 +310,7 @@ export function computeCompanySummary(
     markedToday,
     present,
     absent,
+    oneHalf,
     doubleShift,
     halfDay,
     otHours: Math.round(otHours * 10) / 10,
@@ -350,7 +357,7 @@ export function buildSalarySlipSummary(company: Company): string {
     const s = computeStaffSummary(company, st);
     lines.push(`${st.name} (${st.role})`);
     lines.push(
-      `  P:${s.present}  A:${s.absent}  D:${s.doubleShift}  H:${s.halfDay}  OT:${s.otHours}h | Earned: ${formatInr(
+      `  P:${s.present}  A:${s.absent}  1½:${s.oneHalf}  D:${s.doubleShift}  H:${s.halfDay}  OT:${s.otHours}h | Earned: ${formatInr(
         s.earned
       )} + OT: ${formatInr(s.otPay)} - Fine: ${formatInr(s.fine)} - Adv: ${formatInr(
         s.advance

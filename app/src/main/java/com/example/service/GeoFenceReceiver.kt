@@ -24,39 +24,83 @@ import com.example.util.ACTION_GEO_PROXIMITY
 import com.example.util.cancelGeoProximityAlert
 import com.example.util.cancelPeriodicGeoAlarm
 import com.example.util.distanceMeters
-import com.example.util.fetchSingleBalancedLocation
 import com.example.util.postBroadcastNotification
 import com.example.util.recordGeoCheckSummary
 import com.example.util.registerGeoProximityAlert
 import com.example.util.schedulePeriodicGeoAlarm
+import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofencingEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 /**
- * Shared low-battery background engine invoked by:
- * 1. OS LocationManager proximity alert (instant hardware/OS geofence enter/exit)
- * 2. Doze-safe AlarmManager.setAndAllowWhileIdle every 10 minutes (fallback + broadcast alerts)
- * 3. Zero-battery PASSIVE_PROVIDER updates inside BackgroundSyncService
+ * Event-driven background engine — NO 24/7 foreground location service!
+ *
+ * 1. Google Play Services GeofencingClient fires ACTION_GEO_PROXIMITY IMMEDIATELY on
+ *    ENTER / DWELL / EXIT using fused cell+Wi-Fi+motion sensors (same as Google Maps / Reminders).
+ * 2. ACTION_GEO_PERIODIC_CHECK runs a lightweight HTTP-only broadcast check every 15 min
+ *    and refreshes the geofence registration if plant coordinates changed — zero GPS polling!
  */
 object GeoFenceEngine {
 
-    suspend fun runBackgroundCheck(
+    suspend fun handleBroadcastPollOnly(appCtx: Context) {
+        if (!NetworkMonitor.isOnline(appCtx)) return
+        val repo = FactoryHazriRepository(
+            FactoryHazriDatabase.getInstance(appCtx).appStateDao()
+        )
+        val prefs = repo.loadOrSeed()
+        val refresh = prefs.authRefreshToken
+        val compId = prefs.lastCompanyId
+        if (refresh.isBlank() || compId.isBlank()) {
+            cancelGeoProximityAlert(appCtx)
+            cancelPeriodicGeoAlarm(appCtx)
+            return
+        }
+        val authRes = FirebaseRestClient.refreshIdToken(refresh)
+        val idToken = (authRes as? FirebaseAuthResult.Success)?.idToken ?: return
+        val pullRes = FirebaseRestClient.pullCompanySnapshot(compId, idToken)
+        val rawJson = (pullRes as? CloudSyncResult.DataLoaded)?.payloadJson ?: return
+        val company = StateJsonCodec.decodeCompaniesJson(rawJson)?.firstOrNull() ?: return
+
+        // Ensure geofence stays registered to latest server plant coordinates (no-op if unchanged)
+        registerGeoProximityAlert(
+            appCtx,
+            company.geoFence.lat,
+            company.geoFence.lng,
+            company.geoFence.radiusMeters
+        )
+
+        // Check Broadcast messages (HTTP only — zero location access)
+        val newest = company.broadcasts.firstOrNull()
+        if (newest != null && newest.id != prefs.lastSeenBroadcastId) {
+            val shouldNotify = prefs.lastSeenBroadcastId.isNotBlank()
+            repo.saveState(prefs.copy(lastSeenBroadcastId = newest.id))
+            if (shouldNotify) {
+                postBroadcastNotification(
+                    appCtx,
+                    "${company.name} Broadcast",
+                    "${newest.text} — ${newest.by}"
+                )
+            }
+        }
+    }
+
+    suspend fun handleGeofenceTransition(
         appCtx: Context,
         triggerSource: String,
-        hintLocation: Location? = null,
-        proximityEntering: Boolean? = null
+        entering: Boolean,
+        triggerLocation: Location?
     ) {
+        val now = getNowTime()
         if (!NetworkMonitor.isOnline(appCtx)) {
-            recordGeoCheckSummary(appCtx, "Offline (${getNowTime()})")
+            recordGeoCheckSummary(appCtx, "$triggerSource offline ($now)")
             return
         }
         val repo = FactoryHazriRepository(
@@ -73,12 +117,11 @@ object GeoFenceEngine {
 
         val authRes = FirebaseRestClient.refreshIdToken(refresh)
         val idToken = (authRes as? FirebaseAuthResult.Success)?.idToken ?: return
-
         val pullRes = FirebaseRestClient.pullCompanySnapshot(compId, idToken)
         val rawJson = (pullRes as? CloudSyncResult.DataLoaded)?.payloadJson ?: return
         val company = StateJsonCodec.decodeCompaniesJson(rawJson)?.firstOrNull() ?: return
 
-        // Keep OS geofence registered to latest live coordinates
+        // Re-sync geofence signature without unnecessary remove/re-add churn
         registerGeoProximityAlert(
             appCtx,
             company.geoFence.lat,
@@ -86,81 +129,34 @@ object GeoFenceEngine {
             company.geoFence.radiusMeters
         )
 
-        // 1. Check Broadcast messages (so alerts arrive even if foreground service was killed)
-        val newest = company.broadcasts.firstOrNull()
-        if (newest != null && newest.id != prefs.lastSeenBroadcastId) {
-            val shouldNotify = prefs.lastSeenBroadcastId.isNotBlank()
-            repo.saveState(prefs.copy(lastSeenBroadcastId = newest.id))
-            if (shouldNotify) {
-                postBroadcastNotification(
-                    appCtx,
-                    "${company.name} Broadcast",
-                    "${newest.text} — ${newest.by}"
-                )
-            }
-        }
-
-        // 2. Determine location (never keeps GPS running continuously)
-        val location = hintLocation ?: suspendCancellableCoroutine<Location?> { cont ->
-            fetchSingleBalancedLocation(appCtx, timeoutMs = 10_000L) { loc ->
-                if (cont.isActive) cont.resume(loc)
-            }
-        }
-
-        val now = getNowTime()
-        if (location == null) {
-            recordGeoCheckSummary(appCtx, "$triggerSource no fix ($now)")
-            return
-        }
-
         val geo = company.geoFence
-        val dist = distanceMeters(location.latitude, location.longitude, geo.lat, geo.lng).roundToInt()
-        recordGeoCheckSummary(appCtx, "$triggerSource ${dist}m ($now)")
-
-        evaluateAndSync(
-            appCtx = appCtx,
-            company = company,
-            authUid = prefs.authUid,
-            userPhone = prefs.userProfile.phone,
-            idToken = idToken,
-            distMeters = dist,
-            triggerSource = triggerSource,
-            proximityEntering = proximityEntering
+        val distMeters: Int? = triggerLocation?.let { loc ->
+            distanceMeters(loc.latitude, loc.longitude, geo.lat, geo.lng).roundToInt()
+        }
+        val distLabel = if (distMeters != null) "${distMeters}m" else "geofence boundary"
+        recordGeoCheckSummary(
+            appCtx,
+            "$triggerSource ${if (entering) "IN" else "OUT"} $distLabel ($now)"
         )
-    }
 
-    suspend fun evaluateAndSync(
-        appCtx: Context,
-        company: Company,
-        authUid: String,
-        userPhone: String,
-        idToken: String,
-        distMeters: Int,
-        triggerSource: String,
-        proximityEntering: Boolean? = null
-    ) {
-        val phoneNorm = normalizeMobileDigits(userPhone)
+        val phoneNorm = normalizeMobileDigits(prefs.userProfile.phone)
         val selfStaff = company.staff.find { st ->
-            (st.uid.isNotBlank() && st.uid == authUid) ||
+            (st.uid.isNotBlank() && st.uid == prefs.authUid) ||
                 (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
         } ?: return
         if (!selfStaff.geoEnabled) return
 
-        val geo = company.geoFence
-        val inside = distMeters <= geo.radiusMeters
-        val confirmedOutside = distMeters > (geo.radiusMeters * 1.5).roundToInt()
         val today = getTodayIso()
         val rec = company.attendance[today]?.get(selfStaff.id)
-        val now = getNowTime()
 
-        if ((inside || proximityEntering == true) && inside && rec?.status.isNullOrBlank()) {
+        if (entering && rec?.status.isNullOrBlank()) {
             val currDay = company.attendance[today].orEmpty().toMutableMap()
             val prev = currDay[selfStaff.id] ?: AttendanceRecord()
             currDay[selfStaff.id] = prev.copy(
                 status = "P",
                 entryTime = prev.entryTime.ifBlank { now },
-                note = prev.note.ifBlank { "Auto $triggerSource (${distMeters}m)" },
-                by = "GeoFence BG",
+                note = prev.note.ifBlank { "Auto $triggerSource ($distLabel)" },
+                by = "GeoFence",
                 time = now
             )
             val log = AuditLogEntry(
@@ -170,7 +166,7 @@ object GeoFenceEngine {
                 actor = triggerSource,
                 date = formatDateDisplay(today),
                 time = now,
-                note = "$triggerSource ${distMeters}m within ${geo.radiusMeters}m → Auto P"
+                note = "$triggerSource entered ($distLabel / ${geo.radiusMeters}m) → Auto P"
             )
             val updated = company.copy(
                 geoFence = company.geoFence.copy(insideSite = true),
@@ -188,15 +184,15 @@ object GeoFenceEngine {
                 postBroadcastNotification(
                     appCtx,
                     "Geo-Fence Entry Recorded",
-                    "${selfStaff.name} marked Present at $now (${distMeters}m from ${company.name})."
+                    "${selfStaff.name} marked Present at $now ($distLabel from ${company.name})."
                 )
                 sendDiscordGeoLog(
                     updated,
-                    "📍 **GEO_ENTRY**: ${selfStaff.name} marked Present at $now (${distMeters}m from ${company.name}) via $triggerSource."
+                    "📍 **GEO_ENTRY**: ${selfStaff.name} marked Present at $now ($distLabel from ${company.name}) via $triggerSource."
                 )
             }
         } else if (
-            (confirmedOutside || (proximityEntering == false && !inside)) &&
+            !entering &&
             rec?.status == "P" &&
             rec.entryTime.isNotBlank() &&
             rec.exitTime.isBlank()
@@ -210,7 +206,7 @@ object GeoFenceEngine {
                 actor = triggerSource,
                 date = formatDateDisplay(today),
                 time = now,
-                note = "$triggerSource left plant (${distMeters}m > ${geo.radiusMeters}m) → Exit $now"
+                note = "$triggerSource exited plant ($distLabel) → Exit $now"
             )
             val updated = company.copy(
                 geoFence = company.geoFence.copy(insideSite = false),
@@ -228,11 +224,11 @@ object GeoFenceEngine {
                 postBroadcastNotification(
                     appCtx,
                     "Geo-Fence Exit Recorded",
-                    "${selfStaff.name} exited ${company.name} at $now (${distMeters}m away) via $triggerSource."
+                    "${selfStaff.name} exited ${company.name} at $now ($distLabel) via $triggerSource."
                 )
                 sendDiscordGeoLog(
                     updated,
-                    "🚪 **GEO_EXIT**: ${selfStaff.name} exited ${company.name} at $now (${distMeters}m) via $triggerSource."
+                    "🚪 **GEO_EXIT**: ${selfStaff.name} exited ${company.name} at $now ($distLabel) via $triggerSource."
                 )
             }
         }
@@ -278,8 +274,9 @@ object GeoFenceEngine {
 }
 
 /**
- * Receives OS Proximity Alert enter/exit broadcasts AND Doze-safe 10-minute periodic alarms.
- * Runs cleanly without requiring continuous GPS polling.
+ * Receives Google Play Services GeofencingClient ENTER/DWELL/EXIT transitions
+ * (zero persistent foreground service, instant wake-up even when app is closed)
+ * AND lightweight HTTP-only periodic broadcast checks.
  */
 class GeoFenceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -287,29 +284,56 @@ class GeoFenceReceiver : BroadcastReceiver() {
         if (action != ACTION_GEO_PROXIMITY && action != ACTION_GEO_PERIODIC_CHECK) return
 
         val appCtx = context.applicationContext
-        val entering: Boolean? = if (action == ACTION_GEO_PROXIMITY &&
-            intent.hasExtra(LocationManager.KEY_PROXIMITY_ENTERING)
-        ) {
-            intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)
-        } else null
 
         if (action == ACTION_GEO_PERIODIC_CHECK) {
-            // Re-arm next Doze-safe check immediately
-            schedulePeriodicGeoAlarm(appCtx, delayMs = 10 * 60_000L)
+            schedulePeriodicGeoAlarm(appCtx, delayMs = 15 * 60_000L)
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    GeoFenceEngine.handleBroadcastPollOnly(appCtx)
+                } catch (_: Exception) {
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
+        }
+
+        // Primary: Google Play Services GeofencingEvent
+        val geofencingEvent = runCatching { GeofencingEvent.fromIntent(intent) }.getOrNull()
+        val transition = geofencingEvent?.takeIf { !it.hasError() }?.geofenceTransition ?: -1
+        val entering: Boolean?
+        val triggerSource: String
+        val triggerLoc: Location?
+
+        when (transition) {
+            Geofence.GEOFENCE_TRANSITION_ENTER, Geofence.GEOFENCE_TRANSITION_DWELL -> {
+                entering = true
+                triggerSource = if (transition == Geofence.GEOFENCE_TRANSITION_DWELL) "Play Geofence Dwell" else "Play Geofence"
+                triggerLoc = geofencingEvent?.triggeringLocation
+            }
+            Geofence.GEOFENCE_TRANSITION_EXIT -> {
+                entering = false
+                triggerSource = "Play Geofence"
+                triggerLoc = geofencingEvent?.triggeringLocation
+            }
+            else -> {
+                // Fallback: OS LocationManager.addProximityAlert
+                if (!intent.hasExtra(LocationManager.KEY_PROXIMITY_ENTERING)) return
+                entering = intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)
+                triggerSource = "OS Proximity"
+                triggerLoc = null
+            }
         }
 
         val pendingResult = goAsync()
-        val label = if (action == ACTION_GEO_PROXIMITY) {
-            if (entering == true) "OS Geo Enter" else "OS Geo Exit"
-        } else {
-            "BG Alarm"
-        }
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                GeoFenceEngine.runBackgroundCheck(
+                GeoFenceEngine.handleGeofenceTransition(
                     appCtx = appCtx,
-                    triggerSource = label,
-                    proximityEntering = entering
+                    triggerSource = triggerSource,
+                    entering = entering,
+                    triggerLocation = triggerLoc
                 )
             } catch (_: Exception) {
             } finally {
