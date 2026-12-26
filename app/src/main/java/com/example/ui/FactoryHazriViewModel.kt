@@ -1666,26 +1666,15 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
     // --- Attendance ---
     private fun canEditDate(targetDate: String): Boolean {
         val today = getTodayIso()
-        // Strictly disallow future dates for all roles
-        if (targetDate > today) return false
-        val s = _uiState.value
-        if (s.isDevRole) return true
-        val diff = diffDaysIso(today, targetDate)
-        val tpl = s.activeTemplate
-        val maxDays = tpl?.maxBackdatedDays ?: 7
-        if (diff > 0 && tpl != null && !tpl.allowPreviousDays) return false
-        return diff <= maxDays
+        // Strictly disallow future dates for all roles; any past date can be edited anytime
+        return targetDate <= today
     }
 
     fun markAttendanceStatus(staff: StaffMember, status: String, targetDate: String = _uiState.value.selectedDate) {
         val s = _uiState.value
         if (!s.canManage || !s.hasActiveCompany) return
-        if (targetDate > getTodayIso()) {
-            showToast("Future date attendance is not allowed")
-            return
-        }
         if (!canEditDate(targetDate)) {
-            showToast("Backdated edits limited to ${s.activeTemplate?.maxBackdatedDays ?: 7} days")
+            showToast("Future date attendance is not allowed")
             return
         }
         val existing = s.activeCompany.attendance[targetDate]?.get(staff.id)
@@ -1777,12 +1766,8 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         val s = _uiState.value
         val modal = s.attModal ?: return
         if (!s.canManage || !s.hasActiveCompany) return
-        if (modal.targetDate > getTodayIso()) {
-            showToast("Future date attendance is not allowed")
-            return
-        }
         if (!canEditDate(modal.targetDate)) {
-            showToast("Backdated edits limited to ${s.activeTemplate?.maxBackdatedDays ?: 7} days")
+            showToast("Future date attendance is not allowed")
             return
         }
         val copy = copyForLanguage(s.persisted.lang)

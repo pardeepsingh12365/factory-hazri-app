@@ -333,7 +333,7 @@ export const AttendanceView: React.FC<{
       else if (stCode === '1.5' || stCode === '1½') oneHalf++;
       else if (stCode === 'D') d++;
       else if (stCode === 'A') a++;
-      ot += Number(rec.ot || 0);
+      ot += Number(rec?.ot || 0);
     });
     return { marked, p, h, oneHalf, d, a, ot: Math.round(ot * 10) / 10 };
   }, [company.staff, dayMap]);
@@ -444,7 +444,7 @@ export const AttendanceView: React.FC<{
         <div className="space-y-2.5">
           {filtered.map((st) => {
             const rec = dayMap[st.id];
-            const activeStatus = rec?.status || '';
+            const activeStatus = (rec?.status || '').toString().trim();
             return (
               <div
                 key={st.id}

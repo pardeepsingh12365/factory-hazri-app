@@ -108,7 +108,7 @@ data class AttendanceTemplate(
     val locationBased: Boolean = true,
     val trackInOut: Boolean = true,
     val allowPreviousDays: Boolean = true,
-    val maxBackdatedDays: Int = 7,
+    val maxBackdatedDays: Int = 3650,
     val shiftStart: String = "09:00",
     val shiftEnd: String = "18:00"
 )
@@ -412,7 +412,7 @@ fun defaultNamedTemplates(): List<AttendanceTemplate> = listOf(
         locationBased = true,
         trackInOut = true,
         allowPreviousDays = true,
-        maxBackdatedDays = 7,
+        maxBackdatedDays = 3650,
         shiftStart = "09:00",
         shiftEnd = "18:00"
     ),
@@ -424,8 +424,8 @@ fun defaultNamedTemplates(): List<AttendanceTemplate> = listOf(
         selfieBased = false,
         locationBased = true,
         trackInOut = true,
-        allowPreviousDays = false,
-        maxBackdatedDays = 3,
+        allowPreviousDays = true,
+        maxBackdatedDays = 3650,
         shiftStart = "08:00",
         shiftEnd = "20:00"
     ),
@@ -438,7 +438,7 @@ fun defaultNamedTemplates(): List<AttendanceTemplate> = listOf(
         locationBased = true,
         trackInOut = true,
         allowPreviousDays = true,
-        maxBackdatedDays = 5,
+        maxBackdatedDays = 3650,
         shiftStart = "09:30",
         shiftEnd = "18:30"
     )
@@ -751,8 +751,8 @@ object StateJsonCodec {
                             selfieBased = to.optBoolean("selfieBased", false),
                             locationBased = to.optBoolean("locationBased", true),
                             trackInOut = to.optBoolean("trackInOut", true),
-                            allowPreviousDays = to.optBoolean("allowPreviousDays", true),
-                            maxBackdatedDays = to.optInt("maxBackdatedDays", 7).coerceAtLeast(1),
+                            allowPreviousDays = true,
+                            maxBackdatedDays = 3650,
                             shiftStart = to.optString("shiftStart", "09:00"),
                             shiftEnd = to.optString("shiftEnd", "18:00")
                         )

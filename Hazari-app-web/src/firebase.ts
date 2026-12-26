@@ -315,8 +315,8 @@ function parseCompanyObject(raw: Record<string, unknown>, docId: string): Compan
         selfieBased: Boolean(t.selfieBased),
         locationBased: t.locationBased !== false,
         trackInOut: t.trackInOut !== false,
-        allowPreviousDays: t.allowPreviousDays !== false,
-        maxBackdatedDays: Math.max(1, Number(t.maxBackdatedDays || 7)),
+        allowPreviousDays: true,
+        maxBackdatedDays: 3650,
         shiftStart: String(t.shiftStart || '09:00'),
         shiftEnd: String(t.shiftEnd || '18:00'),
       }))
