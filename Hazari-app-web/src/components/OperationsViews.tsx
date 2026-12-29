@@ -25,7 +25,11 @@ import {
 import {
   Company,
   DEFAULT_DISCORD_WEBHOOK_CONFIG,
+  DEFAULT_ROLE_CONFIGS,
   DiscordWebhookConfig,
+  ROLE_COLOR_PALETTE,
+  RoleConfig,
+  StaffMember,
   UserProfile,
 } from '../types';
 import {
@@ -42,10 +46,13 @@ import {
   computeStaffSummary,
   downloadTextFile,
   formatInr,
+  formatRelativeAgo,
   haversineMeters,
   isValidMobile10,
   maskMobileForUi,
   normalizeMobileDigits,
+  roleBaseLevelFor,
+  roleColorHexFor,
 } from '../utils';
 import { supportsBrowserContactPicker } from './CoreViews';
 import { Modal, StatChip } from './ui';
@@ -55,9 +62,29 @@ import { Modal, StatChip } from './ui';
 export const LocationsView: React.FC<{
   company: Company;
   canManage: boolean;
+  isAdmin: boolean;
+  selfStaffId: string;
   busy: boolean;
   onSaveGeoFence: (lat: number, lng: number, radiusMeters: number) => Promise<boolean>;
-}> = ({ company, canManage, busy, onSaveGeoFence }) => {
+  onReportSelfLocation: (
+    staffId: string,
+    lat: number,
+    lng: number,
+    accuracyMeters: number,
+    distanceMeters: number,
+    insideSite: boolean
+  ) => Promise<boolean>;
+  onRequestStaffLocation: (staffId: string) => Promise<boolean>;
+}> = ({
+  company,
+  canManage,
+  isAdmin,
+  selfStaffId,
+  busy,
+  onSaveGeoFence,
+  onReportSelfLocation,
+  onRequestStaffLocation,
+}) => {
   const [lat, setLat] = useState(String(company.geoFence.lat));
   const [lng, setLng] = useState(String(company.geoFence.lng));
   const [radius, setRadius] = useState(String(company.geoFence.radiusMeters));
@@ -67,6 +94,7 @@ export const LocationsView: React.FC<{
     accuracy: number;
   } | null>(null);
   const [geoError, setGeoError] = useState('');
+  const [selectedStaff, setSelectedStaff] = useState<StaffMember | null>(null);
 
   useEffect(() => {
     setLat(String(company.geoFence.lat));
@@ -95,11 +123,23 @@ export const LocationsView: React.FC<{
             Number(lng) || company.geoFence.lng
           );
           const rad = Math.max(20, Number(radius) || 150);
+          const inside = dist <= rad;
+          const accuracy = Math.round(pos.coords.accuracy || 0);
           setCheckResult({
             distance: dist,
-            inside: dist <= rad,
-            accuracy: Math.round(pos.coords.accuracy || 0),
+            inside,
+            accuracy,
           });
+          if (selfStaffId) {
+            void onReportSelfLocation(
+              selfStaffId,
+              curLat,
+              curLng,
+              accuracy,
+              Math.round(dist),
+              inside
+            );
+          }
         }
       },
       (err) => {
@@ -108,6 +148,19 @@ export const LocationsView: React.FC<{
       { enableHighAccuracy: true, timeout: 10000 }
     );
   };
+
+  const liveSelectedLoc = selectedStaff
+    ? company.staffLocations?.[selectedStaff.id]
+    : undefined;
+  const hasSelectedCoords = Boolean(
+    liveSelectedLoc &&
+      liveSelectedLoc.updatedAtMs > 0 &&
+      (liveSelectedLoc.lat !== 0 || liveSelectedLoc.lng !== 0)
+  );
+  const pendingFreshRequest = Boolean(
+    liveSelectedLoc &&
+      liveSelectedLoc.requestedAtMs > liveSelectedLoc.updatedAtMs
+  );
 
   return (
     <div className="space-y-4">
@@ -225,6 +278,165 @@ export const LocationsView: React.FC<{
           </div>
         )}
       </div>
+
+      {/* Field Staff Current Location Viewer (Strictly Admin & Developer ONLY) */}
+      {isAdmin && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-3">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <LocateFixed className="h-4 w-4 text-emerald-600" /> Field Staff Current Locations
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Admin / Developer only — click any staff member to view latest GPS coordinates and open in Google Maps.
+            </p>
+          </div>
+          {company.staff.length === 0 ? (
+            <p className="text-xs text-slate-500 py-3">No staff members added yet.</p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {company.staff.map((st) => {
+                const loc = company.staffLocations?.[st.id];
+                const hasFix = Boolean(loc && loc.updatedAtMs > 0);
+                const roleColor = roleColorHexFor(company, st.role);
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setSelectedStaff(st)}
+                    className="w-full text-left rounded-xl border border-slate-200 dark:border-slate-800 hover:border-brand-500 p-3.5 flex items-center justify-between gap-2 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {st.name}
+                        </span>
+                        <span
+                          className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                          style={{
+                            color: roleColor,
+                            backgroundColor: `${roleColor}1F`,
+                          }}
+                        >
+                          {st.role}
+                        </span>
+                      </div>
+                      <div
+                        className={`text-xs mt-1 flex items-center gap-1 ${
+                          hasFix && loc?.insideSite
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : hasFix
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        <MapPin className="h-3.5 w-3.5 shrink-0" />
+                        {hasFix && loc
+                          ? `${loc.insideSite ? 'Inside' : 'Outside'}${
+                              loc.distanceMeters >= 0 ? ` • ${loc.distanceMeters}m` : ''
+                            } • ${formatRelativeAgo(loc.updatedAtMs)}`
+                          : 'No location recorded yet'}
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {isAdmin && selectedStaff && (
+        <Modal
+          title={`${selectedStaff.name} — Current Location`}
+          onClose={() => setSelectedStaff(null)}
+        >
+          <div className="space-y-3">
+            <div
+              className="text-xs font-bold inline-flex items-center gap-1.5 rounded-full px-2.5 py-1"
+              style={{
+                color: roleColorHexFor(company, selectedStaff.role),
+                backgroundColor: `${roleColorHexFor(company, selectedStaff.role)}1F`,
+              }}
+            >
+              {selectedStaff.role}
+            </div>
+
+            {hasSelectedCoords && liveSelectedLoc ? (
+              <>
+                <div
+                  className={`rounded-xl border p-4 space-y-1.5 ${
+                    liveSelectedLoc.insideSite
+                      ? 'bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-900'
+                      : 'bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-900'
+                  }`}
+                >
+                  <div
+                    className={`text-sm font-extrabold ${
+                      liveSelectedLoc.insideSite
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {liveSelectedLoc.insideSite
+                      ? 'Inside Plant Geo-Fence'
+                      : 'Outside Plant (Field)'}
+                  </div>
+                  <div className="text-xs font-mono text-slate-800 dark:text-slate-200">
+                    Coords: {liveSelectedLoc.lat}, {liveSelectedLoc.lng}
+                  </div>
+                  {liveSelectedLoc.distanceMeters >= 0 && (
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      Distance: {liveSelectedLoc.distanceMeters}m
+                      {liveSelectedLoc.accuracyMeters > 0
+                        ? ` (Accuracy ±${liveSelectedLoc.accuracyMeters}m)`
+                        : ''}
+                    </div>
+                  )}
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Updated: {formatRelativeAgo(liveSelectedLoc.updatedAtMs)}
+                    {liveSelectedLoc.updatedTime
+                      ? ` (${liveSelectedLoc.updatedTime})`
+                      : ''}
+                    {liveSelectedLoc.source ? ` • ${liveSelectedLoc.source}` : ''}
+                  </div>
+                </div>
+                <a
+                  href={`https://www.google.com/maps?q=${encodeURIComponent(
+                    `${liveSelectedLoc.lat},${liveSelectedLoc.lng}`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="tap-target w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs px-4 py-3"
+                >
+                  <ExternalLink className="h-4 w-4" /> Open in Google Maps
+                </a>
+              </>
+            ) : (
+              <div className="rounded-xl bg-slate-100 dark:bg-slate-800 p-4 text-xs text-slate-600 dark:text-slate-300">
+                No GPS fix has been uploaded by {selectedStaff.name} yet. Tap
+                Request Fresh Location below so their phone sends its latest
+                coordinates on next sync or geofence event.
+              </div>
+            )}
+
+            {pendingFreshRequest && (
+              <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                Fresh location request sent — waiting for device update.
+              </p>
+            )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onRequestStaffLocation(selectedStaff.id)}
+              className="tap-target w-full inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold text-xs px-4 py-3 disabled:opacity-60"
+            >
+              <LocateFixed className="h-4 w-4" /> Request Fresh Location
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };
@@ -477,13 +689,41 @@ export const AdminsView: React.FC<{
   company: Company;
   canAdmin: boolean;
   busy: boolean;
-  onAddAdmin: (name: string, phone: string, role: 'Admin' | 'Moderator') => Promise<boolean>;
+  onAddAdmin: (name: string, phone: string, role: string) => Promise<boolean>;
+  onUpdateAdmin: (id: string, name: string, phone: string, role: string) => Promise<boolean>;
   onRemoveAdmin: (id: string, role: 'Admin' | 'Moderator') => Promise<boolean>;
-}> = ({ company, canAdmin, busy, onAddAdmin, onRemoveAdmin }) => {
+}> = ({ company, canAdmin, busy, onAddAdmin, onUpdateAdmin, onRemoveAdmin }) => {
+  const managerRoleOptions = useMemo(() => {
+    const all =
+      company.customRoles && company.customRoles.length > 0
+        ? company.customRoles
+        : DEFAULT_ROLE_CONFIGS;
+    const mgr = all.filter(
+      (r) => r.baseLevel === 'Admin' || r.baseLevel === 'Moderator'
+    );
+    return mgr.length > 0 ? mgr : all;
+  }, [company.customRoles]);
+
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [role, setRole] = useState<'Admin' | 'Moderator'>('Moderator');
+  const [role, setRole] = useState<string>('Moderator');
   const [err, setErr] = useState('');
+
+  const [editing, setEditing] = useState<{
+    id: string;
+    name: string;
+    phone: string;
+    role: string;
+    isCreator: boolean;
+    isProtectedPhone: boolean;
+  } | null>(null);
+  const [editErr, setEditErr] = useState('');
+
+  useEffect(() => {
+    if (!managerRoleOptions.some((r) => r.name === role)) {
+      setRole(managerRoleOptions[0]?.name || 'Moderator');
+    }
+  }, [managerRoleOptions, role]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -500,6 +740,29 @@ export const AdminsView: React.FC<{
     if (ok) {
       setName('');
       setPhone('');
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    setEditErr('');
+    if (!editing.name.trim()) {
+      setEditErr('Name is required.');
+      return;
+    }
+    if (!editing.isProtectedPhone && !isValidMobile10(editing.phone)) {
+      setEditErr('Valid 10-digit mobile number is required.');
+      return;
+    }
+    const ok = await onUpdateAdmin(
+      editing.id,
+      editing.name.trim(),
+      editing.isProtectedPhone ? 'Protected' : normalizeMobileDigits(editing.phone),
+      editing.role
+    );
+    if (ok) {
+      setEditing(null);
     }
   };
 
@@ -567,11 +830,14 @@ export const AdminsView: React.FC<{
             />
             <select
               value={role}
-              onChange={(e) => setRole(e.target.value as 'Admin' | 'Moderator')}
+              onChange={(e) => setRole(e.target.value)}
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm"
             >
-              <option value="Moderator">Moderator</option>
-              <option value="Admin">Admin</option>
+              {managerRoleOptions.map((rc) => (
+                <option key={rc.id} value={rc.name}>
+                  {rc.name} ({rc.baseLevel})
+                </option>
+              ))}
             </select>
           </div>
           {err && <p className="text-xs text-rose-600">{err}</p>}
@@ -602,40 +868,94 @@ export const AdminsView: React.FC<{
                 const isCreator =
                   group === 'Admin' &&
                   Boolean(company.creatorUid && u.uid === company.creatorUid);
+                const isProtectedPhone =
+                  (u.phone || '').toLowerCase() === 'protected';
                 const locked = isCreator || (group === 'Admin' && list.length <= 1);
+                const roleColor = roleColorHexFor(company, u.role);
                 return (
                   <div
                     key={u.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 dark:border-slate-800 px-3.5 py-3"
+                    onClick={() => {
+                      if (!canAdmin) return;
+                      setEditErr('');
+                      setEditing({
+                        id: u.id,
+                        name: u.name,
+                        phone: isProtectedPhone ? 'Protected' : u.phone,
+                        role: u.role,
+                        isCreator,
+                        isProtectedPhone,
+                      });
+                    }}
+                    className={`flex items-center justify-between gap-2 rounded-xl border border-slate-100 dark:border-slate-800 px-3.5 py-3 ${
+                      canAdmin
+                        ? 'cursor-pointer hover:border-brand-400 transition'
+                        : ''
+                    }`}
                   >
-                    <div>
-                      <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                        {u.name}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold flex items-center gap-2 flex-wrap">
+                        <span style={{ color: roleColor }}>{u.name}</span>
+                        <span
+                          className="rounded-md px-2 py-0.5 text-[10px] font-bold"
+                          style={{
+                            color: roleColor,
+                            backgroundColor: `${roleColor}1F`,
+                          }}
+                        >
+                          {u.role}
+                        </span>
                         {isCreator && (
                           <span className="rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 px-2 py-0.5 text-[10px] font-extrabold">
                             Creator
                           </span>
                         )}
                       </div>
-                      <div className="text-xs font-mono text-slate-500">
+                      <div className="text-xs font-mono text-slate-500 mt-0.5">
                         {maskMobileForUi(u.phone)}
                       </div>
                     </div>
-                    {canAdmin && !locked && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onRemoveAdmin(u.id, group)}
-                        className="tap-target rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-3 text-xs font-bold inline-flex items-center gap-1"
-                      >
-                        <Trash2 className="h-4 w-4" /> Remove
-                      </button>
-                    )}
-                    {locked && (
-                      <span className="text-[11px] font-semibold text-slate-400">
-                        Protected
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {canAdmin && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditErr('');
+                            setEditing({
+                              id: u.id,
+                              name: u.name,
+                              phone: isProtectedPhone ? 'Protected' : u.phone,
+                              role: u.role,
+                              isCreator,
+                              isProtectedPhone,
+                            });
+                          }}
+                          className="tap-target rounded-xl text-brand-600 dark:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 text-xs font-bold inline-flex items-center gap-1"
+                          aria-label={`Edit ${u.name}`}
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                      )}
+                      {canAdmin && !locked && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onRemoveAdmin(u.id, group);
+                          }}
+                          className="tap-target rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-3 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="h-4 w-4" /> Remove
+                        </button>
+                      )}
+                      {locked && (
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          Protected
+                        </span>
+                      )}
+                    </div>
                   </div>
                 );
               })
@@ -643,6 +963,98 @@ export const AdminsView: React.FC<{
           </div>
         );
       })}
+
+      {canAdmin && editing && (
+        <Modal
+          title="Edit Admin / Moderator"
+          onClose={() => setEditing(null)}
+        >
+          <form onSubmit={handleSaveEdit} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold mb-1">Full Name *</label>
+              <input
+                type="text"
+                value={editing.name}
+                onChange={(e) =>
+                  setEditing((prev) =>
+                    prev ? { ...prev, name: e.target.value } : prev
+                  )
+                }
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">
+                {editing.isProtectedPhone
+                  ? 'Mobile (Protected)'
+                  : '10-Digit Mobile *'}
+              </label>
+              <input
+                type="tel"
+                disabled={editing.isProtectedPhone}
+                value={editing.phone}
+                onChange={(e) =>
+                  setEditing((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          phone: e.target.value.replace(/\D/g, '').slice(0, 12),
+                        }
+                      : prev
+                  )
+                }
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm font-mono disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Role</label>
+              <select
+                value={editing.role}
+                onChange={(e) =>
+                  setEditing((prev) =>
+                    prev ? { ...prev, role: e.target.value } : prev
+                  )
+                }
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm"
+              >
+                {managerRoleOptions
+                  .filter(
+                    (rc) =>
+                      !editing.isCreator ||
+                      roleBaseLevelFor(company, rc.name) === 'Admin'
+                  )
+                  .map((rc) => (
+                    <option key={rc.id} value={rc.name}>
+                      {rc.name} ({rc.baseLevel})
+                    </option>
+                  ))}
+              </select>
+              {editing.isCreator && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Company creator stays in Admin permission level.
+                </p>
+              )}
+            </div>
+            {editErr && <p className="text-xs text-rose-600">{editErr}</p>}
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="tap-target flex-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold py-2.5"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="tap-target flex-1 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-2.5 disabled:opacity-60"
+              >
+                {busy ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 };
@@ -698,6 +1110,8 @@ export const SettingsView: React.FC<{
     shifts: string
   ) => Promise<boolean>;
   onDeleteCompany: (companyId: string) => Promise<boolean>;
+  onSaveRoleConfig: (editingId: string | null, config: RoleConfig) => Promise<boolean>;
+  onDeleteRoleConfig: (roleId: string) => Promise<boolean>;
   onSaveWebhookConfig: (config: DiscordWebhookConfig) => Promise<boolean>;
   onSendWebhookTest: (
     url: string,
@@ -720,6 +1134,8 @@ export const SettingsView: React.FC<{
   onCreateCompany,
   onUpdateCompany,
   onDeleteCompany,
+  onSaveRoleConfig,
+  onDeleteRoleConfig,
   onSaveWebhookConfig,
   onSendWebhookTest,
   onSignOut,
@@ -729,6 +1145,13 @@ export const SettingsView: React.FC<{
   const [selected, setSelected] = useState<Company | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Company | null>(null);
   const [langExpanded, setLangExpanded] = useState(false);
+  const [rolesExpanded, setRolesExpanded] = useState(false);
+  const [showRoleForm, setShowRoleForm] = useState(false);
+  const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
+  const [editingRoleIsSystem, setEditingRoleIsSystem] = useState(false);
+  const [rName, setRName] = useState('');
+  const [rBase, setRBase] = useState<'Admin' | 'Moderator' | 'Staff'>('Staff');
+  const [rColor, setRColor] = useState('#2563EB');
   const [webhookExpanded, setWebhookExpanded] = useState(false);
   const [whConfig, setWhConfig] = useState<DiscordWebhookConfig>(
     () => activeCompany.discordWebhook || DEFAULT_DISCORD_WEBHOOK_CONFIG
@@ -918,6 +1341,225 @@ export const SettingsView: React.FC<{
           </div>
         )}
       </div>
+
+      {/* Roles & Color Customization (Admin / Developer ONLY) */}
+      {canAdmin && (() => {
+        const rolesList =
+          activeCompany.customRoles && activeCompany.customRoles.length > 0
+            ? activeCompany.customRoles
+            : DEFAULT_ROLE_CONFIGS;
+        return (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setRolesExpanded((v) => !v)}
+              className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
+            >
+              <div className="flex items-center gap-3">
+                <Shield className="h-4 w-4 text-purple-600 shrink-0" />
+                <div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-white">
+                    Roles & Colors
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {rolesList.length} roles • Customize role badges & name colors
+                  </div>
+                </div>
+              </div>
+              <ChevronRight
+                className={`h-4 w-4 text-slate-400 transition-transform ${
+                  rolesExpanded ? 'rotate-90' : ''
+                }`}
+              />
+            </button>
+
+            {rolesExpanded && (
+              <div className="border-t border-slate-100 dark:border-slate-800 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-500">
+                    Built-in & Custom Roles
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingRoleId(null);
+                      setEditingRoleIsSystem(false);
+                      setRName('');
+                      setRBase('Staff');
+                      setRColor('#2563EB');
+                      setShowRoleForm(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> New Role
+                  </button>
+                </div>
+
+                {showRoleForm && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-3">
+                    <input
+                      type="text"
+                      disabled={editingRoleIsSystem}
+                      value={rName}
+                      onChange={(e) => setRName(e.target.value)}
+                      placeholder="Role Name (e.g. Supervisor)"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm disabled:opacity-60"
+                    />
+                    {!editingRoleIsSystem && (
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['Admin', 'Moderator', 'Staff'] as const).map((lvl) => (
+                          <button
+                            key={lvl}
+                            type="button"
+                            onClick={() => setRBase(lvl)}
+                            className={`rounded-lg py-2 text-xs font-bold border transition ${
+                              rBase === lvl
+                                ? 'bg-brand-600 text-white border-brand-600'
+                                : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {lvl}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-[11px] font-semibold text-slate-500 mb-2">
+                        Role Color
+                      </div>
+                      <div className="grid grid-cols-6 gap-2">
+                        {ROLE_COLOR_PALETTE.map((c) => {
+                          const selected =
+                            rColor.toLowerCase() === c.hex.toLowerCase();
+                          return (
+                            <button
+                              key={c.hex}
+                              type="button"
+                              title={c.label}
+                              onClick={() => setRColor(c.hex)}
+                              className="h-9 w-full rounded-full flex items-center justify-center transition ring-offset-2 dark:ring-offset-slate-900"
+                              style={{
+                                backgroundColor: c.hex,
+                                boxShadow: selected
+                                  ? `0 0 0 2px #fff, 0 0 0 4px ${c.hex}`
+                                  : undefined,
+                              }}
+                            >
+                              {selected && <Check className="h-4 w-4 text-white" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div
+                      className="rounded-lg px-3 py-2 text-xs font-bold flex items-center gap-2"
+                      style={{
+                        color: rColor,
+                        backgroundColor: `${rColor}1F`,
+                      }}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: rColor }}
+                      />
+                      Preview: {rName.trim() || 'Sample Member'}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowRoleForm(false);
+                          setEditingRoleId(null);
+                        }}
+                        className="tap-target flex-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold py-2"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !rName.trim()}
+                        onClick={async () => {
+                          const ok = await onSaveRoleConfig(editingRoleId, {
+                            id: editingRoleId || '',
+                            name: rName.trim(),
+                            colorHex: rColor,
+                            baseLevel: rBase,
+                            isSystem: editingRoleIsSystem,
+                          });
+                          if (ok) {
+                            setShowRoleForm(false);
+                            setEditingRoleId(null);
+                            setRName('');
+                          }
+                        }}
+                        className="tap-target flex-1 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold py-2 disabled:opacity-60"
+                      >
+                        {busy ? 'Saving...' : 'Save Role'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {rolesList.map((rc) => (
+                    <div
+                      key={rc.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="h-3.5 w-3.5 rounded-full shrink-0"
+                          style={{ backgroundColor: rc.colorHex }}
+                        />
+                        <div className="min-w-0">
+                          <div
+                            className="text-sm font-bold truncate"
+                            style={{ color: rc.colorHex }}
+                          >
+                            {rc.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Base: {rc.baseLevel}
+                            {rc.isSystem ? ' • Built-in' : ' • Custom'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingRoleId(rc.id);
+                            setEditingRoleIsSystem(Boolean(rc.isSystem));
+                            setRName(rc.name);
+                            setRBase(rc.baseLevel);
+                            setRColor(rc.colorHex);
+                            setShowRoleForm(true);
+                          }}
+                          className="tap-target rounded-lg text-brand-600 dark:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 p-2"
+                          aria-label={`Edit ${rc.name}`}
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        {!rc.isSystem && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void onDeleteRoleConfig(rc.id)}
+                            className="tap-target rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 p-2"
+                            aria-label={`Delete ${rc.name}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Dual Discord Webhook Configuration (Admin / Developer only — exact Android APK parity) */}
       {canAdmin && (

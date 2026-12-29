@@ -241,6 +241,80 @@ data class DiscordWebhookConfig(
     val reportMentionEveryone: Boolean = false
 )
 
+data class StaffLocation(
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
+    val accuracyMeters: Int = 0,
+    val distanceMeters: Int = -1,
+    val insideSite: Boolean = false,
+    val updatedAtMs: Long = 0L,
+    val updatedTime: String = "",
+    val source: String = "", // "GPS" | "Geofence" | "Web"
+    val requestedAtMs: Long = 0L
+)
+
+data class RoleConfig(
+    val id: String,
+    val name: String,
+    val colorHex: String = "#2563EB",
+    val baseLevel: String = "Staff", // "Admin" | "Moderator" | "Staff"
+    val isSystem: Boolean = false
+)
+
+val ROLE_COLOR_PALETTE: List<Pair<String, String>> = listOf(
+    "#2563EB" to "Blue",
+    "#4F46E5" to "Indigo",
+    "#7C3AED" to "Purple",
+    "#C026D3" to "Fuchsia",
+    "#DB2777" to "Pink",
+    "#E11D48" to "Rose",
+    "#EA580C" to "Orange",
+    "#D97706" to "Amber",
+    "#059669" to "Emerald",
+    "#0D9488" to "Teal",
+    "#0284C7" to "Sky",
+    "#475569" to "Slate"
+)
+
+fun defaultRoleConfigs(): List<RoleConfig> = listOf(
+    RoleConfig(id = "role_admin", name = "Admin", colorHex = "#7C3AED", baseLevel = "Admin", isSystem = true),
+    RoleConfig(id = "role_moderator", name = "Moderator", colorHex = "#2563EB", baseLevel = "Moderator", isSystem = true),
+    RoleConfig(id = "role_staff", name = "Staff", colorHex = "#059669", baseLevel = "Staff", isSystem = true)
+)
+
+fun parseRoleColorHex(hex: String, fallback: String = "#2563EB"): Long {
+    val clean = hex.trim().removePrefix("#")
+    val normalized = when (clean.length) {
+        6 -> "FF$clean"
+        8 -> clean
+        else -> "FF${fallback.removePrefix("#")}"
+    }
+    return normalized.toLongOrNull(16) ?: 0xFF2563EBL
+}
+
+fun roleColorHexFor(company: Company, roleName: String): String {
+    val clean = roleName.trim()
+    val match = company.customRoles.find { it.name.equals(clean, ignoreCase = true) }
+    if (match != null && match.colorHex.isNotBlank()) return match.colorHex
+    return when {
+        clean.equals("Developer", ignoreCase = true) -> "#4F46E5"
+        clean.equals("Admin", ignoreCase = true) -> "#7C3AED"
+        clean.equals("Moderator", ignoreCase = true) -> "#2563EB"
+        else -> "#059669"
+    }
+}
+
+fun roleBaseLevelFor(company: Company, roleName: String): String {
+    val clean = roleName.trim()
+    val match = company.customRoles.find { it.name.equals(clean, ignoreCase = true) }
+    if (match != null && match.baseLevel.isNotBlank()) return match.baseLevel
+    return when {
+        clean.equals("Admin", ignoreCase = true) -> "Admin"
+        clean.equals("Moderator", ignoreCase = true) -> "Moderator"
+        else -> "Staff"
+    }
+}
+
 data class Company(
     val id: String,
     val name: String,
@@ -260,7 +334,9 @@ data class Company(
     val logs: List<AuditLogEntry> = emptyList(),
     val workTasks: List<WorkTask> = emptyList(),
     val broadcasts: List<BroadcastMessage> = emptyList(),
-    val discordWebhook: DiscordWebhookConfig = DiscordWebhookConfig()
+    val discordWebhook: DiscordWebhookConfig = DiscordWebhookConfig(),
+    val staffLocations: Map<String, StaffLocation> = emptyMap(),
+    val customRoles: List<RoleConfig> = defaultRoleConfigs()
 )
 
 data class PersistedAppState(
@@ -732,6 +808,32 @@ object StateJsonCodec {
                     put("reportIncludeFooter", dw.reportIncludeFooter)
                     put("reportMentionEveryone", dw.reportMentionEveryone)
                 })
+                put("staffLocations", JSONObject().apply {
+                    c.staffLocations.forEach { (sid, loc) ->
+                        put(sid, JSONObject().apply {
+                            put("lat", loc.lat)
+                            put("lng", loc.lng)
+                            put("accuracyMeters", loc.accuracyMeters)
+                            put("distanceMeters", loc.distanceMeters)
+                            put("insideSite", loc.insideSite)
+                            put("updatedAtMs", loc.updatedAtMs)
+                            put("updatedTime", loc.updatedTime)
+                            put("source", loc.source)
+                            put("requestedAtMs", loc.requestedAtMs)
+                        })
+                    }
+                })
+                put("customRoles", JSONArray().apply {
+                    c.customRoles.forEach { rc ->
+                        put(JSONObject().apply {
+                            put("id", rc.id)
+                            put("name", rc.name)
+                            put("colorHex", rc.colorHex)
+                            put("baseLevel", rc.baseLevel)
+                            put("isSystem", rc.isSystem)
+                        })
+                    }
+                })
             })
         }
     }
@@ -958,6 +1060,40 @@ object StateJsonCodec {
                 )
             } else DiscordWebhookConfig()
 
+            val staffLocations = mutableMapOf<String, StaffLocation>()
+            o.optJSONObject("staffLocations")?.let { slObj ->
+                val keys = slObj.keys()
+                while (keys.hasNext()) {
+                    val sid = keys.next()
+                    val lo = slObj.optJSONObject(sid) ?: continue
+                    staffLocations[sid] = StaffLocation(
+                        lat = lo.optDouble("lat", 0.0),
+                        lng = lo.optDouble("lng", 0.0),
+                        accuracyMeters = lo.optInt("accuracyMeters", 0),
+                        distanceMeters = lo.optInt("distanceMeters", -1),
+                        insideSite = lo.optBoolean("insideSite", false),
+                        updatedAtMs = lo.optLong("updatedAtMs", 0L),
+                        updatedTime = lo.optString("updatedTime", ""),
+                        source = lo.optString("source", ""),
+                        requestedAtMs = lo.optLong("requestedAtMs", 0L)
+                    )
+                }
+            }
+
+            val customRoles = o.optJSONArray("customRoles")?.let { ra ->
+                (0 until ra.length()).mapNotNull { ri ->
+                    ra.optJSONObject(ri)?.let { ro ->
+                        RoleConfig(
+                            id = ro.optString("id", "role_$ri"),
+                            name = ro.optString("name", "Role"),
+                            colorHex = ro.optString("colorHex", "#2563EB"),
+                            baseLevel = ro.optString("baseLevel", "Staff"),
+                            isSystem = ro.optBoolean("isSystem", false)
+                        )
+                    }
+                }
+            }?.ifEmpty { defaultRoleConfigs() } ?: defaultRoleConfigs()
+
             Company(
                 id = o.optString("id", "comp_$i"),
                 name = o.optString("name", "Company"),
@@ -982,7 +1118,9 @@ object StateJsonCodec {
                 logs = logs,
                 workTasks = workTasks,
                 broadcasts = broadcasts,
-                discordWebhook = discordWebhook
+                discordWebhook = discordWebhook,
+                staffLocations = staffLocations,
+                customRoles = customRoles
             )
         }
 }

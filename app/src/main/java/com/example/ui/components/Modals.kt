@@ -21,6 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -72,7 +73,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.StaffMember
 import com.example.data.calculateDutyHours
+import com.example.data.defaultRoleConfigs
 import com.example.data.formatDateDisplay
+import com.example.data.parseRoleColorHex
 import com.example.ui.AttDetailModalState
 import com.example.ui.FactoryHazriUiState
 import com.example.ui.FactoryHazriViewModel
@@ -605,11 +608,24 @@ fun AddStaffDialog(
 }
 
 @Composable
-fun AddAdminDialog(viewModel: FactoryHazriViewModel) {
+fun AddAdminDialog(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
     val semantic = LocalSemanticColors.current
+    val roleOptions = remember(state.activeCompany.customRoles) {
+        val all = state.activeCompany.customRoles.ifEmpty { defaultRoleConfigs() }
+        val mgr = all.filter {
+            it.baseLevel.equals("Admin", ignoreCase = true) ||
+                it.baseLevel.equals("Moderator", ignoreCase = true)
+        }
+        if (mgr.isNotEmpty()) mgr else all
+    }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
-    var role by remember { mutableStateOf("Moderator") }
+    var role by remember(roleOptions) {
+        mutableStateOf(
+            roleOptions.find { it.name.equals("Moderator", ignoreCase = true) }?.name
+                ?: roleOptions.first().name
+        )
+    }
     var phoneError by remember { mutableStateOf(false) }
 
     val launchContactPicker = rememberPhoneContactPicker { pickedName, digits10 ->
@@ -671,19 +687,41 @@ fun AddAdminDialog(viewModel: FactoryHazriViewModel) {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("add_admin_phone_input")
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Moderator", "Admin").forEach { r ->
+                Text("Select Role", style = MaterialTheme.typography.labelMedium, color = semantic.mutedText)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    roleOptions.forEach { rc ->
+                        val selected = role == rc.name
+                        val rcColor = Color(parseRoleColorHex(rc.colorHex))
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (role == r) PurpleAdmin else semantic.inputBg,
+                            color = if (selected) rcColor else semantic.inputBg,
+                            border = BorderStroke(1.dp, if (selected) rcColor else semantic.cardBorder),
                             modifier = Modifier
-                                .weight(1f)
                                 .height(48.dp)
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { role = r }
+                                .clickable { role = rc.name }
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(r, color = if (role == r) Color.White else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) Color.White else rcColor)
+                                )
+                                Text(
+                                    rc.name,
+                                    color = if (selected) Color.White else rcColor,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -700,7 +738,7 @@ fun AddAdminDialog(viewModel: FactoryHazriViewModel) {
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = PurpleAdmin),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("add_admin_submit_button")
-                ) { Text("Add", color = Color.White, fontWeight = FontWeight.Bold) }
+                ) { Text("Add as $role", color = Color.White, fontWeight = FontWeight.Bold) }
             }
         }
     }

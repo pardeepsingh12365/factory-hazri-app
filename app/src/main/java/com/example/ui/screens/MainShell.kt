@@ -567,7 +567,7 @@ fun MainAppShell(
     state.attModal?.let { if (state.canManage) AttendanceDetailDialog(it, state.actorTag, copy, viewModel) }
     if (state.showAddStaff && state.canManage) AddStaffDialog(state, copy, viewModel)
     state.editingStaff?.let { if (state.canManage) EditStaffDialog(it, state, copy, viewModel) }
-    if (state.showAddAdmin && state.canManage) AddAdminDialog(viewModel)
+    if (state.showAddAdmin && state.canManage) AddAdminDialog(state, viewModel)
     if (state.showAddAdvance && state.canManage) AddAdvanceDialog(copy, viewModel)
     state.reportPreviewType?.let { type ->
         ReportPreviewDialog(

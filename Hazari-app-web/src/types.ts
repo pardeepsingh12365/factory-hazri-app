@@ -182,6 +182,47 @@ export const DEFAULT_DISCORD_WEBHOOK_CONFIG: DiscordWebhookConfig = {
   reportMentionEveryone: false,
 };
 
+export interface StaffLocation {
+  lat: number;
+  lng: number;
+  accuracyMeters: number;
+  distanceMeters: number;
+  insideSite: boolean;
+  updatedAtMs: number;
+  updatedTime: string;
+  source: string;
+  requestedAtMs: number;
+}
+
+export interface RoleConfig {
+  id: string;
+  name: string;
+  colorHex: string;
+  baseLevel: 'Admin' | 'Moderator' | 'Staff';
+  isSystem?: boolean;
+}
+
+export const ROLE_COLOR_PALETTE: Array<{ hex: string; label: string }> = [
+  { hex: '#2563EB', label: 'Blue' },
+  { hex: '#4F46E5', label: 'Indigo' },
+  { hex: '#7C3AED', label: 'Purple' },
+  { hex: '#C026D3', label: 'Fuchsia' },
+  { hex: '#DB2777', label: 'Pink' },
+  { hex: '#E11D48', label: 'Rose' },
+  { hex: '#EA580C', label: 'Orange' },
+  { hex: '#D97706', label: 'Amber' },
+  { hex: '#059669', label: 'Emerald' },
+  { hex: '#0D9488', label: 'Teal' },
+  { hex: '#0284C7', label: 'Sky' },
+  { hex: '#475569', label: 'Slate' },
+];
+
+export const DEFAULT_ROLE_CONFIGS: RoleConfig[] = [
+  { id: 'role_admin', name: 'Admin', colorHex: '#7C3AED', baseLevel: 'Admin', isSystem: true },
+  { id: 'role_moderator', name: 'Moderator', colorHex: '#2563EB', baseLevel: 'Moderator', isSystem: true },
+  { id: 'role_staff', name: 'Staff', colorHex: '#059669', baseLevel: 'Staff', isSystem: true },
+];
+
 export interface Company {
   id: string;
   name: string;
@@ -199,6 +240,8 @@ export interface Company {
   approvals: ApprovalRequest[];
   logs: AuditLogEntry[];
   discordWebhook?: DiscordWebhookConfig;
+  staffLocations?: Record<string, StaffLocation>;
+  customRoles?: RoleConfig[];
 }
 
 export interface StaffSummary {

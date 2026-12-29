@@ -37,7 +37,6 @@ import {
   saveUserProfileToServer,
   sendDiscordWebhookPayload,
   sendDiscordWebhookTest,
-  signInWithAppleChooser,
   signInWithEmailPass,
   signInWithGoogleChooser,
   signOutUser,
@@ -51,8 +50,11 @@ import {
   AttendanceStatus,
   Company,
   DEFAULT_DISCORD_WEBHOOK_CONFIG,
+  DEFAULT_ROLE_CONFIGS,
   DiscordWebhookConfig,
   GateStep,
+  RoleConfig,
+  StaffLocation,
   StaffMember,
   ToastNotice,
   UserProfile,
@@ -70,6 +72,7 @@ import {
   makeId,
   normalizeAccessRole,
   normalizeMobileDigits,
+  roleBaseLevelFor,
   roleDisplayLabel,
   shiftDateIso,
 } from './utils';
@@ -410,27 +413,6 @@ export function App() {
     }
   };
 
-  const handleAppleSignIn = async () => {
-    setBusy(true);
-    setAuthError('');
-    try {
-      const user = await signInWithAppleChooser();
-      if (user) {
-        await hydrateSessionFromServer(user);
-      }
-    } catch (err) {
-      const msg = formatFirebaseError(err);
-      if (isOfflineError(err)) {
-        setOfflineMsg(msg);
-        setStep('offline');
-      } else {
-        setAuthError(msg);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleEmailSignIn = async (email: string, password: string) => {
     setBusy(true);
     setAuthError('');
@@ -728,7 +710,7 @@ export function App() {
   const commitCompanyWrite = async (
     companyId: string,
     mutateOnServer: (serverCompany: Company) => Company,
-    options: { requireAdmin?: boolean; successMsg?: string } = {}
+    options: { requireAdmin?: boolean; allowStaff?: boolean; successMsg?: string } = {}
   ): Promise<boolean> => {
     if (!profile) return false;
     if (!navigator.onLine) {
@@ -755,7 +737,7 @@ export function App() {
 
       if (
         !liveRole ||
-        liveRole === 'Staff' ||
+        (!options.allowStaff && liveRole === 'Staff') ||
         (options.requireAdmin && liveRole !== 'Admin' && !profile.isOwner)
       ) {
         pushToast(
@@ -1042,6 +1024,81 @@ export function App() {
     );
   };
 
+  const handleReportSelfLocation = async (
+    staffId: string,
+    lat: number,
+    lng: number,
+    accuracyMeters: number,
+    distanceMeters: number,
+    insideSite: boolean
+  ): Promise<boolean> => {
+    if (!activeCompany || !profile || !staffId) return false;
+    const nowMs = Date.now();
+    const nowTime = getNowTime();
+    return commitCompanyWrite(
+      activeCompany.id,
+      (srv) => {
+        const prev = srv.staffLocations?.[staffId];
+        const nextLoc: StaffLocation = {
+          lat,
+          lng,
+          accuracyMeters,
+          distanceMeters,
+          insideSite,
+          updatedAtMs: nowMs,
+          updatedTime: nowTime,
+          source: 'Web',
+          requestedAtMs: prev?.requestedAtMs || 0,
+        };
+        return {
+          ...srv,
+          staffLocations: {
+            ...(srv.staffLocations || {}),
+            [staffId]: nextLoc,
+          },
+        };
+      },
+      { allowStaff: true }
+    );
+  };
+
+  const handleRequestStaffLocation = async (staffId: string): Promise<boolean> => {
+    if (!activeCompany || !profile || !isAdmin || !staffId) {
+      pushToast('Only admins can view or request staff locations.', 'error');
+      return false;
+    }
+    const targetName =
+      activeCompany.staff.find((s) => s.id === staffId)?.name || 'Staff';
+    const reqMs = Date.now();
+    return commitCompanyWrite(
+      activeCompany.id,
+      (srv) => {
+        const prev: StaffLocation = srv.staffLocations?.[staffId] || {
+          lat: 0,
+          lng: 0,
+          accuracyMeters: 0,
+          distanceMeters: -1,
+          insideSite: false,
+          updatedAtMs: 0,
+          updatedTime: '',
+          source: '',
+          requestedAtMs: 0,
+        };
+        return {
+          ...srv,
+          staffLocations: {
+            ...(srv.staffLocations || {}),
+            [staffId]: { ...prev, requestedAtMs: reqMs },
+          },
+        };
+      },
+      {
+        requireAdmin: true,
+        successMsg: `Fresh location requested for ${targetName}.`,
+      }
+    );
+  };
+
   const handleSaveWebhookConfig = async (
     config: DiscordWebhookConfig
   ): Promise<boolean> => {
@@ -1253,38 +1310,214 @@ export function App() {
   const handleAddAdmin = async (
     name: string,
     phone: string,
-    role: 'Admin' | 'Moderator'
+    role: string
   ): Promise<boolean> => {
     if (!activeCompany || !profile) return false;
     const actor = profile.name || 'Admin';
     const cleanPhone = normalizeMobileDigits(phone);
+    const cleanRole = role.trim() || 'Moderator';
     return commitCompanyWrite(
       activeCompany.id,
       (srv) => {
+        const isAdminLevel = roleBaseLevelFor(srv, cleanRole) === 'Admin';
         const entry = {
-          id: makeId(role === 'Admin' ? 'ad' : 'mod'),
+          id: makeId(isAdminLevel ? 'ad' : 'mod'),
           uid: '',
           name,
           phone: cleanPhone,
-          role,
+          role: cleanRole,
         };
         return {
           ...srv,
-          admins: role === 'Admin' ? [...srv.admins, entry] : srv.admins,
-          moderators:
-            role === 'Moderator' ? [...srv.moderators, entry] : srv.moderators,
+          admins: isAdminLevel ? [...srv.admins, entry] : srv.admins,
+          moderators: isAdminLevel ? srv.moderators : [...srv.moderators, entry],
           logs: appendLog(
             srv.logs,
-            `${role.toUpperCase()}_ADDED`,
+            'MEMBER_ADDED',
             name,
             actor,
-            `Added as ${role}`,
+            `Added as ${cleanRole}`,
             getTodayIso(),
             getNowTime()
           ),
         };
       },
-      { requireAdmin: true, successMsg: `${name} added as ${role}.` }
+      { requireAdmin: true, successMsg: `${name} added as ${cleanRole}.` }
+    );
+  };
+
+  const handleUpdateAdmin = async (
+    id: string,
+    name: string,
+    phone: string,
+    role: string
+  ): Promise<boolean> => {
+    if (!activeCompany || !profile || !isAdmin) return false;
+    const actor = profile.name || 'Admin';
+    const cleanName = name.trim();
+    const cleanRole = role.trim() || 'Moderator';
+    return commitCompanyWrite(
+      activeCompany.id,
+      (srv) => {
+        const existing =
+          srv.admins.find((a) => a.id === id) ||
+          srv.moderators.find((m) => m.id === id);
+        if (!existing) return srv;
+        const isCreator = Boolean(
+          srv.creatorUid && existing.uid && existing.uid === srv.creatorUid
+        );
+        const isProtectedPhone =
+          (existing.phone || '').toLowerCase() === 'protected';
+        const nextPhone = isProtectedPhone
+          ? 'Protected'
+          : normalizeMobileDigits(phone) || existing.phone;
+        const updated = {
+          ...existing,
+          name: cleanName,
+          phone: nextPhone,
+          role: cleanRole,
+        };
+        const keepInAdmins =
+          isCreator || roleBaseLevelFor(srv, cleanRole) === 'Admin';
+        const nextAdmins = [
+          ...srv.admins.filter((a) => a.id !== id),
+          ...(keepInAdmins ? [updated] : []),
+        ];
+        const nextMods = [
+          ...srv.moderators.filter((m) => m.id !== id),
+          ...(keepInAdmins ? [] : [updated]),
+        ];
+        const finalAdmins = nextAdmins.length === 0 ? [updated] : nextAdmins;
+        const finalMods =
+          nextAdmins.length === 0
+            ? nextMods.filter((m) => m.id !== id)
+            : nextMods;
+        return {
+          ...srv,
+          admins: finalAdmins,
+          moderators: finalMods,
+          logs: appendLog(
+            srv.logs,
+            'MEMBER_UPDATED',
+            cleanName,
+            actor,
+            `Role: ${existing.role} → ${cleanRole}`,
+            getTodayIso(),
+            getNowTime()
+          ),
+        };
+      },
+      { requireAdmin: true, successMsg: `${cleanName} updated (${cleanRole}).` }
+    );
+  };
+
+  const handleSaveRoleConfig = async (
+    editingId: string | null,
+    config: RoleConfig
+  ): Promise<boolean> => {
+    if (!activeCompany || !profile || !isAdmin) {
+      pushToast('Only admins can configure roles.', 'error');
+      return false;
+    }
+    const cleanName = config.name.trim();
+    if (!cleanName) {
+      pushToast('Role name is required.', 'error');
+      return false;
+    }
+    const actor = profile.name || 'Admin';
+    return commitCompanyWrite(
+      activeCompany.id,
+      (srv) => {
+        const baseList =
+          srv.customRoles && srv.customRoles.length > 0
+            ? srv.customRoles
+            : DEFAULT_ROLE_CONFIGS;
+        const existing = editingId
+          ? baseList.find((r) => r.id === editingId)
+          : undefined;
+        const finalRole: RoleConfig = {
+          id: editingId || makeId('role'),
+          name: existing?.isSystem ? existing.name : cleanName,
+          colorHex: config.colorHex || '#2563EB',
+          baseLevel: existing?.isSystem ? existing.baseLevel : config.baseLevel,
+          isSystem: Boolean(existing?.isSystem),
+        };
+        const nextRoles =
+          editingId && existing
+            ? baseList.map((r) => (r.id === editingId ? finalRole : r))
+            : [...baseList, finalRole];
+        const renamedFrom =
+          existing &&
+          !existing.isSystem &&
+          existing.name.toLowerCase() !== finalRole.name.toLowerCase()
+            ? existing.name.toLowerCase()
+            : null;
+        return {
+          ...srv,
+          customRoles: nextRoles,
+          admins: renamedFrom
+            ? srv.admins.map((a) =>
+                a.role.toLowerCase() === renamedFrom
+                  ? { ...a, role: finalRole.name }
+                  : a
+              )
+            : srv.admins,
+          moderators: renamedFrom
+            ? srv.moderators.map((m) =>
+                m.role.toLowerCase() === renamedFrom
+                  ? { ...m, role: finalRole.name }
+                  : m
+              )
+            : srv.moderators,
+          staff: renamedFrom
+            ? srv.staff.map((st) =>
+                st.role.toLowerCase() === renamedFrom
+                  ? { ...st, role: finalRole.name }
+                  : st
+              )
+            : srv.staff,
+          logs: appendLog(
+            srv.logs,
+            editingId ? 'ROLE_UPDATED' : 'ROLE_CREATED',
+            finalRole.name,
+            actor,
+            `Base: ${finalRole.baseLevel} • Color: ${finalRole.colorHex}`,
+            getTodayIso(),
+            getNowTime()
+          ),
+        };
+      },
+      { requireAdmin: true, successMsg: `Role "${cleanName}" saved.` }
+    );
+  };
+
+  const handleDeleteRoleConfig = async (roleId: string): Promise<boolean> => {
+    if (!activeCompany || !profile || !isAdmin) return false;
+    const actor = profile.name || 'Admin';
+    return commitCompanyWrite(
+      activeCompany.id,
+      (srv) => {
+        const list =
+          srv.customRoles && srv.customRoles.length > 0
+            ? srv.customRoles
+            : DEFAULT_ROLE_CONFIGS;
+        const target = list.find((r) => r.id === roleId);
+        if (!target || target.isSystem) return srv;
+        return {
+          ...srv,
+          customRoles: list.filter((r) => r.id !== roleId),
+          logs: appendLog(
+            srv.logs,
+            'ROLE_DELETED',
+            target.name,
+            actor,
+            `Base: ${target.baseLevel}`,
+            getTodayIso(),
+            getNowTime()
+          ),
+        };
+      },
+      { requireAdmin: true, successMsg: 'Role deleted.' }
     );
   };
 
@@ -1470,7 +1703,6 @@ export function App() {
           busy={busy}
           error={authError}
           onGoogleSignIn={handleGoogleSignIn}
-          onAppleSignIn={handleAppleSignIn}
           onEmailSignIn={handleEmailSignIn}
           onEmailSignUp={handleEmailSignUp}
           onPasswordReset={handlePasswordReset}
@@ -1892,8 +2124,16 @@ export function App() {
             <LocationsView
               company={activeCompany}
               canManage={canManage}
+              isAdmin={isAdmin}
+              selfStaffId={findMatchingStaffId(
+                activeCompany,
+                profile.uid,
+                normalizeMobileDigits(profile.phone)
+              )}
               busy={busy}
               onSaveGeoFence={handleSaveGeoFence}
+              onReportSelfLocation={handleReportSelfLocation}
+              onRequestStaffLocation={handleRequestStaffLocation}
             />
           )}
 
@@ -1920,6 +2160,7 @@ export function App() {
               canAdmin={isAdmin}
               busy={busy}
               onAddAdmin={handleAddAdmin}
+              onUpdateAdmin={handleUpdateAdmin}
               onRemoveAdmin={handleRemoveAdmin}
             />
           )}
@@ -1941,6 +2182,8 @@ export function App() {
               onCreateCompany={() => setCreatingAdditional(true)}
               onUpdateCompany={handleUpdateCompany}
               onDeleteCompany={handleDeleteCompany}
+              onSaveRoleConfig={handleSaveRoleConfig}
+              onDeleteRoleConfig={handleDeleteRoleConfig}
               onSaveWebhookConfig={handleSaveWebhookConfig}
               onSendWebhookTest={async (url, label, useEmbed, colorHex) => {
                 if (!isAdmin) {

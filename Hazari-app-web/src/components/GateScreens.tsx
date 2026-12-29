@@ -39,17 +39,10 @@ const GoogleMark: React.FC = () => (
   </svg>
 );
 
-const AppleMark: React.FC = () => (
-  <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0 fill-current" aria-hidden="true">
-    <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09ZM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25Z" />
-  </svg>
-);
-
 export const AuthScreen: React.FC<{
   busy: boolean;
   error: string;
   onGoogleSignIn: () => void;
-  onAppleSignIn: () => void;
   onEmailSignIn: (email: string, password: string) => void;
   onEmailSignUp: (name: string, email: string, password: string) => void;
   onPasswordReset: (email: string) => void;
@@ -57,7 +50,6 @@ export const AuthScreen: React.FC<{
   busy,
   error,
   onGoogleSignIn,
-  onAppleSignIn,
   onEmailSignIn,
   onEmailSignUp,
   onPasswordReset,
@@ -68,6 +60,7 @@ export const AuthScreen: React.FC<{
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [localError, setLocalError] = useState('');
+  const [resetSentMsg, setResetSentMsg] = useState('');
 
   const handleEmailSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,9 +78,9 @@ export const AuthScreen: React.FC<{
         setLocalError('Please enter your full name.');
         return;
       }
-      onEmailSignUp(name.trim(), email.trim(), password);
+      onEmailSignUp(name.trim(), email.trim().toLowerCase(), password);
     } else {
-      onEmailSignIn(email.trim(), password);
+      onEmailSignIn(email.trim().toLowerCase(), password);
     }
   };
 
@@ -107,13 +100,19 @@ export const AuthScreen: React.FC<{
         </div>
 
         <p className="mt-5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-          Sign in with Google, Apple, or Email to access your factory attendance, shifts,
+          Sign in with Google or Email to access your factory attendance, shifts,
           advances, and payroll synced live with the Android app.
         </p>
 
         {(localError || error) && (
           <div className="mt-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300">
             {localError || error}
+          </div>
+        )}
+
+        {resetSentMsg && (
+          <div className="mt-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            {resetSentMsg}
           </div>
         )}
 
@@ -130,16 +129,6 @@ export const AuthScreen: React.FC<{
               <GoogleMark />
             )}
             {busy ? 'Please wait...' : 'Continue with Google'}
-          </button>
-
-          <button
-            type="button"
-            onClick={onAppleSignIn}
-            disabled={busy}
-            className="tap-target w-full flex items-center justify-center gap-3 rounded-xl bg-slate-950 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 px-4 py-3 text-sm font-bold text-white dark:text-slate-950 shadow-sm transition disabled:opacity-60"
-          >
-            <AppleMark />
-            Continue with Apple
           </button>
         </div>
 
@@ -235,12 +224,16 @@ export const AuthScreen: React.FC<{
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  if (!email.trim() || !email.includes('@')) {
+                  const cleanEmail = email.trim().toLowerCase();
+                  if (!cleanEmail || !cleanEmail.includes('@')) {
                     setLocalError('Enter your email address first to reset password.');
                     return;
                   }
                   setLocalError('');
-                  onPasswordReset(email.trim());
+                  setResetSentMsg(
+                    `Reset link sent to ${cleanEmail}. After setting your new password, sign in here with ${cleanEmail} and the new password.`
+                  );
+                  onPasswordReset(cleanEmail);
                 }}
                 className="w-full text-center text-xs font-semibold text-brand-600 dark:text-blue-400 hover:underline py-1"
               >

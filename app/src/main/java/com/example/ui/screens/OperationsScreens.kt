@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -101,20 +102,31 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
 import com.example.BuildConfig
+import com.example.data.AdminUser
 import com.example.data.AppScreen
 import com.example.data.AttendanceTemplate
 import com.example.data.Company
 import com.example.data.DiscordWebhookConfig
 import com.example.data.FIREBASE_AUTH_DOMAIN
 import com.example.data.FIREBASE_PROJECT_ID
+import com.example.data.ROLE_COLOR_PALETTE
+import com.example.data.RoleConfig
 import com.example.data.ShiftPreset
+import com.example.data.StaffLocation
+import com.example.data.StaffMember
 import com.example.data.ThemeMode
 import com.example.data.calculateDutyHours
+import com.example.data.defaultRoleConfigs
 import com.example.data.formatInr
 import com.example.data.getTodayIso
 import com.example.data.maskMobileForUi
+import com.example.data.parseRoleColorHex
+import com.example.data.roleBaseLevelFor
+import com.example.data.roleColorHexFor
 import com.example.ui.FactoryHazriUiState
 import com.example.ui.FactoryHazriViewModel
 import com.example.util.readCurrentGpsLocation
@@ -300,22 +312,89 @@ fun LocationsScreen(
         }
     }
 
+    val canViewFieldLocations = state.isDevRole || state.isOwnerAdmin ||
+        state.activeCompany.roleForUser.equals("Admin", ignoreCase = true)
+    var selectedLocationStaff by remember { mutableStateOf<StaffMember?>(null) }
+
+    if (canViewFieldLocations && state.visibleStaffList.isNotEmpty()) {
+        Text(
+            "Tap any staff member below to view their current GPS location (Admin / Developer only).",
+            style = MaterialTheme.typography.labelSmall,
+            color = semantic.mutedText
+        )
+    }
+
     state.visibleStaffList.forEach { st ->
         val rec = state.dayRecords[st.id]
-        SurfaceCard {
+        val staffLoc = if (canViewFieldLocations) state.activeCompany.staffLocations[st.id] else null
+        val staffRoleColor = Color(parseRoleColorHex(roleColorHexFor(state.activeCompany, st.role)))
+        SurfaceCard(
+            modifier = if (canViewFieldLocations) {
+                Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { selectedLocationStaff = st }
+                    .testTag("geo_staff_row_${st.id}")
+            } else Modifier
+        ) {
             Row(
                 modifier = Modifier.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(st.name, style = MaterialTheme.typography.titleSmall)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(st.name, style = MaterialTheme.typography.titleSmall)
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = staffRoleColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                st.role,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = staffRoleColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     Text(
                         "In: ${rec?.entryTime?.ifBlank { "—" } ?: "—"} • Out: ${rec?.exitTime?.ifBlank { "—" } ?: "—"}",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = JetBrainsMono,
                         color = semantic.mutedText
                     )
+                    if (canViewFieldLocations) {
+                        val locHint = if (staffLoc != null && staffLoc.updatedAtMs > 0L) {
+                            val ago = formatRelativeAgoAndroid(staffLoc.updatedAtMs)
+                            val distPart = if (staffLoc.distanceMeters >= 0) " • ${staffLoc.distanceMeters}m" else ""
+                            "${if (staffLoc.insideSite) "Inside" else "Outside"}$distPart • $ago"
+                        } else {
+                            "No location recorded yet — Tap to view"
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.LocationOn,
+                                contentDescription = null,
+                                tint = if (staffLoc != null && staffLoc.updatedAtMs > 0L) {
+                                    if (staffLoc.insideSite) EmeraldPresent else AmberHalf
+                                } else semantic.mutedText,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                locHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (staffLoc != null && staffLoc.updatedAtMs > 0L) {
+                                    if (staffLoc.insideSite) EmeraldPresent else AmberHalf
+                                } else CobaltPrimary
+                            )
+                        }
+                    }
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -335,14 +414,149 @@ fun LocationsScreen(
             }
         }
     }
+
+    if (canViewFieldLocations) {
+        selectedLocationStaff?.let { st ->
+            val liveLoc = state.activeCompany.staffLocations[st.id]
+            val ctx = LocalContext.current
+            val hasCoords = liveLoc != null && (liveLoc.lat != 0.0 || liveLoc.lng != 0.0) && liveLoc.updatedAtMs > 0L
+            val roleColor = Color(parseRoleColorHex(roleColorHexFor(state.activeCompany, st.role)))
+            val pendingFresh = liveLoc != null && liveLoc.requestedAtMs > liveLoc.updatedAtMs
+            Dialog(onDismissRequest = { selectedLocationStaff = null }) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = semantic.cardBg,
+                    border = BorderStroke(1.dp, semantic.cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(st.name, style = MaterialTheme.typography.titleMedium)
+                                Text(st.role, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = roleColor)
+                            }
+                            IconButton(onClick = { selectedLocationStaff = null }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Close")
+                            }
+                        }
+                        if (hasCoords && liveLoc != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (liveLoc.insideSite) EmeraldPresent.copy(alpha = 0.12f) else AmberHalf.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, (if (liveLoc.insideSite) EmeraldPresent else AmberHalf).copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        if (liveLoc.insideSite) "Inside Plant Geo-Fence" else "Outside Plant (Field)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (liveLoc.insideSite) EmeraldPresent else AmberHalf
+                                    )
+                                    Text(
+                                        "Coords: ${liveLoc.lat}, ${liveLoc.lng}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMono
+                                    )
+                                    if (liveLoc.distanceMeters >= 0) {
+                                        Text(
+                                            "Distance from plant: ${liveLoc.distanceMeters}m${if (liveLoc.accuracyMeters > 0) " (Accuracy ±${liveLoc.accuracyMeters}m)" else ""}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = semantic.mutedText
+                                        )
+                                    }
+                                    Text(
+                                        "Updated: ${formatRelativeAgoAndroid(liveLoc.updatedAtMs)}${if (liveLoc.updatedTime.isNotBlank()) " (${liveLoc.updatedTime})" else ""}${if (liveLoc.source.isNotBlank()) " • ${liveLoc.source}" else ""}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = semantic.mutedText
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    val mapsUrl = "https://www.google.com/maps?q=${liveLoc.lat},${liveLoc.lng}"
+                                    runCatching {
+                                        ctx.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(mapsUrl))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("geo_open_maps_btn")
+                            ) {
+                                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Open in Google Maps", fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = semantic.inputBg,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "No GPS fix has been uploaded by ${st.name} yet. Tap Request Fresh Location below so their phone sends its latest coordinates on next sync or geofence event.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.mutedText,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                        if (pendingFresh) {
+                            Text(
+                                "Fresh location request sent — waiting for device update.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IndigoAccent
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.requestStaffLocationRefresh(st.id) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, EmeraldPresent.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("geo_request_fresh_btn")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = EmeraldPresent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Request Fresh Location", fontWeight = FontWeight.Bold, color = EmeraldPresent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatRelativeAgoAndroid(ms: Long): String {
+    if (ms <= 0L) return "Unknown"
+    val diffSec = ((System.currentTimeMillis() - ms).coerceAtLeast(0L)) / 1000L
+    return when {
+        diffSec < 60 -> "Just now"
+        diffSec < 3600 -> "${diffSec / 60}m ago"
+        diffSec < 86_400 -> "${diffSec / 3600}h ago"
+        else -> "${diffSec / 86_400}d ago"
+    }
 }
 
 @Composable
 fun AdminsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
     val semantic = LocalSemanticColors.current
+    val isAdminOrDev = state.isDevRole || state.isOwnerAdmin ||
+        state.activeCompany.roleForUser.equals("Admin", ignoreCase = true)
     val allManagers = remember(state.activeCompany.admins, state.activeCompany.moderators) {
         (state.activeCompany.admins + state.activeCompany.moderators).distinctBy { it.id }
     }
+    var editingAdmin by remember { mutableStateOf<AdminUser?>(null) }
+
     SurfaceCard {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Active Actor", style = MaterialTheme.typography.labelLarge)
@@ -352,9 +566,10 @@ fun AdminsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
             ) {
                 allManagers.forEach { ad ->
                     val active = state.persisted.activeActor == ad.name
+                    val roleColor = Color(parseRoleColorHex(roleColorHexFor(state.activeCompany, ad.role)))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (active) CobaltPrimary else semantic.inputBg,
+                        color = if (active) roleColor else semantic.inputBg,
                         modifier = Modifier
                             .height(44.dp)
                             .minimumInteractiveComponentSize()
@@ -365,7 +580,7 @@ fun AdminsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
                             Text(
                                 "${ad.name} (${ad.role})",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                                color = if (active) Color.White else roleColor
                             )
                         }
                     }
@@ -374,21 +589,31 @@ fun AdminsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
         }
     }
 
-    Button(
-        onClick = { viewModel.showAddAdminDialog(true) },
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = PurpleAdmin),
-        modifier = Modifier.fillMaxWidth().height(48.dp)
-    ) {
-        Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Add Admin / Moderator", fontWeight = FontWeight.Bold)
+    if (isAdminOrDev) {
+        Button(
+            onClick = { viewModel.showAddAdminDialog(true) },
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PurpleAdmin),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Add Admin / Moderator", fontWeight = FontWeight.Bold)
+        }
     }
 
     allManagers.forEach { ad ->
         val isCreator = viewModel.isCreatorAdmin(ad)
         val isOwnerDev = viewModel.isOwnerAdminEntry(ad)
-        SurfaceCard {
+        val roleColor = Color(parseRoleColorHex(roleColorHexFor(state.activeCompany, ad.role)))
+        SurfaceCard(
+            modifier = if (isAdminOrDev) {
+                Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { editingAdmin = ad }
+                    .testTag("admin_card_${ad.id}")
+            } else Modifier
+        ) {
             Row(
                 modifier = Modifier.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -396,8 +621,19 @@ fun AdminsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(ad.name, style = MaterialTheme.typography.titleSmall)
-                        Text("(${ad.role})", style = MaterialTheme.typography.labelSmall, color = PurpleAdmin)
+                        Text(ad.name, style = MaterialTheme.typography.titleSmall, color = roleColor)
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = roleColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                ad.role,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = roleColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (isCreator) {
@@ -434,16 +670,153 @@ fun AdminsScreen(state: FactoryHazriUiState, viewModel: FactoryHazriViewModel) {
                     }
                     Text(displayPhone, style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMono, color = semantic.mutedText)
                 }
-                if (isCreator || isOwnerDev) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = "Protected creator admin",
-                        tint = EmeraldPresent,
-                        modifier = Modifier.padding(12.dp).size(18.dp)
-                    )
-                } else {
-                    IconButton(onClick = { viewModel.removeAdmin(ad) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Remove member", tint = RoseAbsent, modifier = Modifier.size(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isAdminOrDev) {
+                        IconButton(onClick = { editingAdmin = ad }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Edit member", tint = CobaltPrimary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (isCreator || isOwnerDev) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Protected creator admin",
+                            tint = EmeraldPresent,
+                            modifier = Modifier.padding(10.dp).size(18.dp)
+                        )
+                    } else if (isAdminOrDev) {
+                        IconButton(onClick = { viewModel.removeAdmin(ad) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Remove member", tint = RoseAbsent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (isAdminOrDev) {
+        editingAdmin?.let { target ->
+            val isOwnerEntry = viewModel.isOwnerAdminEntry(target)
+            val isCreator = viewModel.isCreatorAdmin(target)
+            val roleOptions = remember(state.activeCompany.customRoles) {
+                val all = state.activeCompany.customRoles.ifEmpty { defaultRoleConfigs() }
+                val mgr = all.filter {
+                    it.baseLevel.equals("Admin", ignoreCase = true) ||
+                        it.baseLevel.equals("Moderator", ignoreCase = true)
+                }
+                if (mgr.isNotEmpty()) mgr else all
+            }
+            var editName by remember(target.id) { mutableStateOf(target.name) }
+            var editPhone by remember(target.id) {
+                mutableStateOf(
+                    if (isOwnerEntry || target.phone.equals("Protected", true)) ""
+                    else target.phone.filter { it.isDigit() }.take(10)
+                )
+            }
+            var editRole by remember(target.id) { mutableStateOf(target.role) }
+            Dialog(onDismissRequest = { editingAdmin = null }) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = semantic.cardBg,
+                    border = BorderStroke(1.dp, semantic.cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Edit Member", style = MaterialTheme.typography.titleMedium)
+                            IconButton(onClick = { editingAdmin = null }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Close")
+                            }
+                        }
+                        OutlinedTextField(
+                            value = editName,
+                            onValueChange = { editName = it },
+                            label = { Text("Name *") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("edit_admin_name_input")
+                        )
+                        OutlinedTextField(
+                            value = if (isOwnerEntry) "Protected" else editPhone,
+                            onValueChange = { if (!isOwnerEntry) editPhone = it.filter { c -> c.isDigit() }.take(10) },
+                            enabled = !isOwnerEntry,
+                            label = { Text(if (isOwnerEntry) "Mobile (Protected)" else "10-Digit Mobile *") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("edit_admin_phone_input")
+                        )
+                        Text("Role", style = MaterialTheme.typography.labelMedium, color = semantic.mutedText)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            roleOptions.forEach { rc ->
+                                val selected = editRole.equals(rc.name, ignoreCase = true)
+                                val rcColor = Color(parseRoleColorHex(rc.colorHex))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) rcColor else semantic.inputBg,
+                                    border = BorderStroke(1.dp, if (selected) rcColor else semantic.cardBorder),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !isCreator || roleBaseLevelFor(state.activeCompany, rc.name).equals("Admin", true)) {
+                                            editRole = rc.name
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(if (selected) Color.White else rcColor)
+                                        )
+                                        Text(
+                                            rc.name,
+                                            color = if (selected) Color.White else rcColor,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (isCreator) {
+                            Text(
+                                "Creator stays in Admin permission level.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.mutedText
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { editingAdmin = null },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) { Text("Cancel") }
+                            Button(
+                                onClick = {
+                                    viewModel.updateAdmin(target, editName, editPhone, editRole) {
+                                        editingAdmin = null
+                                    }
+                                },
+                                enabled = editName.isNotBlank() && (isOwnerEntry || editPhone.length == 10),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("edit_admin_save_btn")
+                            ) { Text("Save", fontWeight = FontWeight.Bold, color = Color.White) }
+                        }
                     }
                 }
             }
@@ -740,7 +1113,7 @@ fun SettingsScreen(
         if (!state.isDevRole) showDevPublishUpdate = false
     }
     var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
-    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.10") }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.11") }
     var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
     var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
 
@@ -1355,6 +1728,230 @@ fun SettingsScreen(
         }
     }
     } // end if (state.canManage) for Templates & Shifts
+
+    // 5B. Roles & Colors Configuration (Admin / Developer ONLY)
+    val canManageRoles = !state.isStaffRole && (state.isDevRole || state.isOwnerAdmin || state.activeCompany.roleForUser.equals("Admin", ignoreCase = true))
+    if (canManageRoles) {
+        val rolesList = state.activeCompany.customRoles.ifEmpty { defaultRoleConfigs() }
+        var rolesExpanded by remember { mutableStateOf(false) }
+        var showRoleForm by remember { mutableStateOf(false) }
+        var editingRoleId by remember { mutableStateOf<String?>(null) }
+        var editingRoleIsSystem by remember { mutableStateOf(false) }
+        var rName by remember { mutableStateOf("") }
+        var rBase by remember { mutableStateOf("Staff") }
+        var rColor by remember { mutableStateOf("#2563EB") }
+
+        SurfaceCard {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable { rolesExpanded = !rolesExpanded }
+                        .testTag("settings_roles_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.Shield, contentDescription = null, tint = PurpleAdmin, modifier = Modifier.size(18.dp))
+                        Column {
+                            Text("Roles & Colors", style = MaterialTheme.typography.titleSmall)
+                            Text("${rolesList.size} roles • Customize badges & name colors", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (rolesExpanded) {
+                            IconButton(
+                                onClick = {
+                                    editingRoleId = null
+                                    editingRoleIsSystem = false
+                                    rName = ""
+                                    rBase = "Staff"
+                                    rColor = "#2563EB"
+                                    showRoleForm = true
+                                },
+                                modifier = Modifier.testTag("add_role_icon_btn")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Create new role", tint = PurpleAdmin)
+                            }
+                        }
+                        Icon(
+                            if (rolesExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (rolesExpanded) "Collapse roles" else "Expand roles",
+                            tint = semantic.mutedText
+                        )
+                    }
+                }
+
+                if (rolesExpanded) {
+                    if (showRoleForm) {
+                        HorizontalDivider(color = semantic.cardBorder)
+                        OutlinedTextField(
+                            value = rName,
+                            onValueChange = { if (!editingRoleIsSystem) rName = it },
+                            enabled = !editingRoleIsSystem,
+                            label = { Text(if (editingRoleIsSystem) "Built-in Role Name" else "Role Name (e.g. Supervisor)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("role_name_input")
+                        )
+                        if (!editingRoleIsSystem) {
+                            Text("Base Permission Level", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("Admin", "Moderator", "Staff").forEach { lvl ->
+                                    val selected = rBase == lvl
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) CobaltPrimary else semantic.inputBg,
+                                        border = BorderStroke(1.dp, if (selected) CobaltPrimary else semantic.cardBorder),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { rBase = lvl }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                lvl,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text("Role Color", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                        ROLE_COLOR_PALETTE.chunked(6).forEach { rowColors ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                rowColors.forEach { (hex, colorLabel) ->
+                                    val swatchColor = Color(parseRoleColorHex(hex))
+                                    val selected = rColor.equals(hex, ignoreCase = true)
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                            .clickable { rColor = hex },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = "$colorLabel selected",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val previewColor = Color(parseRoleColorHex(rColor))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = previewColor.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(previewColor))
+                                Text(
+                                    "Preview: ${rName.ifBlank { "Sample Member" }}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = previewColor
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { showRoleForm = false; editingRoleId = null },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) { Text("Cancel") }
+                            Button(
+                                onClick = {
+                                    viewModel.saveRoleConfig(
+                                        editingRoleId,
+                                        RoleConfig(
+                                            id = editingRoleId.orEmpty(),
+                                            name = rName,
+                                            colorHex = rColor,
+                                            baseLevel = rBase,
+                                            isSystem = editingRoleIsSystem
+                                        )
+                                    ) {
+                                        showRoleForm = false
+                                        editingRoleId = null
+                                        rName = ""
+                                    }
+                                },
+                                enabled = rName.isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PurpleAdmin),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("save_role_btn")
+                            ) { Text("Save Role", fontWeight = FontWeight.Bold, color = Color.White) }
+                        }
+                        HorizontalDivider(color = semantic.cardBorder)
+                    }
+
+                    rolesList.forEach { rc ->
+                        val rcColor = Color(parseRoleColorHex(rc.colorHex))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = semantic.inputBg,
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(rcColor)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(rc.name, style = MaterialTheme.typography.labelLarge, color = rcColor)
+                                    Text(
+                                        "Base: ${rc.baseLevel}${if (rc.isSystem) " • Built-in" else " • Custom"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = semantic.mutedText
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    editingRoleId = rc.id
+                                    editingRoleIsSystem = rc.isSystem
+                                    rName = rc.name
+                                    rBase = rc.baseLevel
+                                    rColor = rc.colorHex
+                                    showRoleForm = true
+                                }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Edit role", tint = CobaltPrimary, modifier = Modifier.size(16.dp))
+                                }
+                                if (!rc.isSystem) {
+                                    IconButton(onClick = { viewModel.deleteRoleConfig(rc) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Delete role", tint = RoseAbsent, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // 6. Discord Webhook Navigation Row (Admins/Dev only — opens full customization page)
     if (!state.isStaffRole && (state.isDevRole || state.isOwnerAdmin || state.activeCompany.roleForUser.equals("Admin", ignoreCase = true))) {

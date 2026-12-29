@@ -14,6 +14,7 @@ import com.example.data.FactoryHazriRepository
 import com.example.data.FirebaseAuthResult
 import com.example.data.FirebaseRestClient
 import com.example.data.NetworkMonitor
+import com.example.data.StaffLocation
 import com.example.data.StateJsonCodec
 import com.example.data.formatDateDisplay
 import com.example.data.getNowTime
@@ -149,6 +150,24 @@ object GeoFenceEngine {
         val today = getTodayIso()
         val rec = company.attendance[today]?.get(selfStaff.id)
 
+        val geoStaffLocations = if (triggerLocation != null) {
+            val prevLoc = company.staffLocations[selfStaff.id]
+            val insideNow = if (distMeters != null) distMeters <= geo.radiusMeters else entering
+            company.staffLocations + (selfStaff.id to StaffLocation(
+                lat = "%.6f".format(java.util.Locale.ENGLISH, triggerLocation.latitude).toDouble(),
+                lng = "%.6f".format(java.util.Locale.ENGLISH, triggerLocation.longitude).toDouble(),
+                accuracyMeters = triggerLocation.accuracy.roundToInt(),
+                distanceMeters = distMeters ?: -1,
+                insideSite = insideNow,
+                updatedAtMs = System.currentTimeMillis(),
+                updatedTime = now,
+                source = "Geofence",
+                requestedAtMs = prevLoc?.requestedAtMs ?: 0L
+            ))
+        } else {
+            company.staffLocations
+        }
+
         if (entering && rec?.status.isNullOrBlank()) {
             val currDay = company.attendance[today].orEmpty().toMutableMap()
             val prev = currDay[selfStaff.id] ?: AttendanceRecord()
@@ -171,7 +190,8 @@ object GeoFenceEngine {
             val updated = company.copy(
                 geoFence = company.geoFence.copy(insideSite = true),
                 attendance = company.attendance + (today to currDay),
-                logs = listOf(log) + company.logs
+                logs = listOf(log) + company.logs,
+                staffLocations = geoStaffLocations
             )
             val res = FirebaseRestClient.pushCompanySnapshot(
                 companyId = updated.id,
@@ -211,7 +231,8 @@ object GeoFenceEngine {
             val updated = company.copy(
                 geoFence = company.geoFence.copy(insideSite = false),
                 attendance = company.attendance + (today to currDay),
-                logs = listOf(log) + company.logs
+                logs = listOf(log) + company.logs,
+                staffLocations = geoStaffLocations
             )
             val res = FirebaseRestClient.pushCompanySnapshot(
                 companyId = updated.id,
@@ -231,6 +252,16 @@ object GeoFenceEngine {
                     "🚪 **GEO_EXIT**: ${selfStaff.name} exited ${company.name} at $now ($distLabel) via $triggerSource."
                 )
             }
+        } else if (triggerLocation != null) {
+            // Still publish fresh field location even when attendance is already marked
+            val updated = company.copy(staffLocations = geoStaffLocations)
+            FirebaseRestClient.pushCompanySnapshot(
+                companyId = updated.id,
+                idToken = idToken,
+                payloadJson = StateJsonCodec.encodeCompaniesJsonPretty(listOf(updated)),
+                creatorUid = updated.creatorUid,
+                name = updated.name
+            )
         }
     }
 

@@ -396,3 +396,42 @@ export function downloadTextFile(filename: string, content: string, mime = 'text
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
+export function roleColorHexFor(company: Company, roleName: string): string {
+  const clean = (roleName || '').trim().toLowerCase();
+  const match = (company.customRoles || []).find(
+    (r) => (r.name || '').trim().toLowerCase() === clean
+  );
+  if (match?.colorHex) return match.colorHex;
+  if (clean === 'developer') return '#4F46E5';
+  if (clean === 'admin') return '#7C3AED';
+  if (clean === 'moderator') return '#2563EB';
+  return '#059669';
+}
+
+export function roleBaseLevelFor(
+  company: Company,
+  roleName: string
+): 'Admin' | 'Moderator' | 'Staff' {
+  const clean = (roleName || '').trim().toLowerCase();
+  const match = (company.customRoles || []).find(
+    (r) => (r.name || '').trim().toLowerCase() === clean
+  );
+  if (match?.baseLevel) return match.baseLevel;
+  if (clean === 'admin') return 'Admin';
+  if (clean === 'moderator') return 'Moderator';
+  return 'Staff';
+}
+
+export function formatRelativeAgo(timestampMs: number): string {
+  if (!timestampMs || timestampMs <= 0) return 'Never';
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `${diffDays}d ago`;
+}
+

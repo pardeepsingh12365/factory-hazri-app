@@ -93,6 +93,8 @@ import com.example.data.calculateDutyHours
 import com.example.data.formatDateDisplay
 import com.example.data.formatInr
 import com.example.data.getTodayIso
+import com.example.data.parseRoleColorHex
+import com.example.data.roleColorHexFor
 import com.example.ui.FactoryHazriUiState
 import com.example.ui.FactoryHazriViewModel
 import com.example.ui.components.StatusCodePill
@@ -694,12 +696,30 @@ fun StaffListScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val staffRoleColor = Color(parseRoleColorHex(roleColorHexFor(state.activeCompany, staff.role)))
                             Text(staff.name, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "${staff.role} • ${formatInr(staff.salary)} • ${staff.shiftStart}–${staff.shiftEnd} (${hrs}h)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = semantic.mutedText
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = staffRoleColor.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        staff.role,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = staffRoleColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    "${formatInr(staff.salary)} • ${staff.shiftStart}–${staff.shiftEnd} (${hrs}h)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.mutedText
+                                )
+                            }
                             if (staff.phone.isNotBlank()) {
                                 Text(
                                     "+91 ${staff.phone}",

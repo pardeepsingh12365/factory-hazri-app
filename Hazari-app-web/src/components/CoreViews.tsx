@@ -35,6 +35,7 @@ import {
   isValidMobile10,
   maskMobileForUi,
   normalizeMobileDigits,
+  roleColorHexFor,
 } from '../utils';
 import { Modal, StatChip } from './ui';
 
@@ -750,8 +751,17 @@ export const StaffListView: React.FC<{
                     <div className="font-bold text-slate-900 dark:text-white truncate">
                       {st.name}
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {st.role} • {st.dept}
+                    <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap mt-0.5">
+                      <span
+                        className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                        style={{
+                          color: roleColorHexFor(company, st.role),
+                          backgroundColor: `${roleColorHexFor(company, st.role)}1F`,
+                        }}
+                      >
+                        {st.role}
+                      </span>
+                      <span>• {st.dept}</span>
                     </div>
                     <div className="text-xs font-mono text-slate-500 mt-0.5">
                       {maskMobileForUi(st.phone)} • {formatInr(st.salary)}/

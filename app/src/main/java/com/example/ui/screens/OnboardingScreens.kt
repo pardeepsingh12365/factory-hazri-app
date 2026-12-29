@@ -498,19 +498,32 @@ private fun AuthCard(
 
             OutlinedTextField(
                 value = mobile,
-                onValueChange = { mobile = it.filter { ch -> ch.isDigit() }.take(10) },
-                placeholder = { Text(copy.mobileNo) },
-                leadingIcon = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Filled.Phone, contentDescription = null, tint = CobaltPrimary, modifier = Modifier.size(18.dp))
-                        Text("+91", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                onValueChange = { raw ->
+                    mobile = if (isRegister) {
+                        raw.filter { ch -> ch.isDigit() }.take(10)
+                    } else {
+                        raw.trim()
                     }
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                placeholder = { Text(if (isRegister) copy.mobileNo else "Mobile No. or Email") },
+                leadingIcon = {
+                    val looksLikeEmail = !isRegister && (mobile.contains("@") || mobile.any { it.isLetter() })
+                    if (looksLikeEmail) {
+                        Icon(Icons.Filled.Mail, contentDescription = null, tint = CobaltPrimary, modifier = Modifier.size(18.dp))
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.Phone, contentDescription = null, tint = CobaltPrimary, modifier = Modifier.size(18.dp))
+                            Text("+91", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (isRegister) KeyboardType.Phone else KeyboardType.Email
+                ),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = fieldColors,
@@ -579,7 +592,11 @@ private fun AuthCard(
                 ) {
                     TextButton(
                         onClick = {
-                            resetEmail = if (email.contains("@")) email else ""
+                            resetEmail = when {
+                                email.contains("@") -> email.trim()
+                                mobile.contains("@") -> mobile.trim()
+                                else -> ""
+                            }
                             resetMsg = ""
                             resetOk = false
                             showResetDialog = true
@@ -597,7 +614,7 @@ private fun AuthCard(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    "Enter the email address linked to your account. We will send a password reset link. (Google Sign-In users should use Continue with Google.)",
+                                    "Enter the email address linked to your account. After resetting your password from the email link, return here and log in using THAT EXACT EMAIL ADDRESS (not mobile number) + your new password.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = semantic.mutedText
                                 )

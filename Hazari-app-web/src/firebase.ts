@@ -2,7 +2,6 @@ import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
   Auth,
   GoogleAuthProvider,
-  OAuthProvider,
   browserLocalPersistence,
   createUserWithEmailAndPassword,
   getAuth,
@@ -35,6 +34,9 @@ import {
   AttendanceTemplate,
   AuditLogEntry,
   Company,
+  DEFAULT_ROLE_CONFIGS,
+  RoleConfig,
+  StaffLocation,
   StaffMember,
   UserProfile,
 } from './types';
@@ -164,30 +166,9 @@ export async function signInWithGoogleChooser(): Promise<User | null> {
   }
 }
 
-export async function signInWithAppleChooser(): Promise<User | null> {
-  assertOnline();
-  const provider = new OAuthProvider('apple.com');
-  provider.addScope('email');
-  provider.addScope('name');
-  try {
-    const cred = await signInWithPopup(auth!, provider);
-    return cred.user;
-  } catch (err) {
-    const code = String((err as { code?: string })?.code || '');
-    if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
-    ) {
-      await signInWithRedirect(auth!, provider);
-      return null;
-    }
-    throw err;
-  }
-}
-
 export async function signInWithEmailPass(email: string, password: string): Promise<User> {
   assertOnline();
-  const cred = await signInWithEmailAndPassword(auth!, email.trim(), password);
+  const cred = await signInWithEmailAndPassword(auth!, email.trim().toLowerCase(), password);
   return cred.user;
 }
 
@@ -197,7 +178,7 @@ export async function signUpWithEmailPass(
   password: string
 ): Promise<User> {
   assertOnline();
-  const cred = await createUserWithEmailAndPassword(auth!, email.trim(), password);
+  const cred = await createUserWithEmailAndPassword(auth!, email.trim().toLowerCase(), password);
   if (name.trim()) {
     await updateProfile(cred.user, { displayName: name.trim() }).catch(() => {});
   }
@@ -207,7 +188,7 @@ export async function signUpWithEmailPass(
 
 export async function resetPasswordEmail(email: string): Promise<void> {
   assertOnline();
-  await sendPasswordResetEmail(auth!, email.trim());
+  await sendPasswordResetEmail(auth!, email.trim().toLowerCase());
 }
 
 export async function resolveGoogleRedirectResult(): Promise<User | null> {
@@ -466,6 +447,41 @@ function parseCompanyObject(raw: Record<string, unknown>, docId: string): Compan
             };
           })()
         : undefined,
+    staffLocations:
+      raw.staffLocations && typeof raw.staffLocations === 'object'
+        ? (() => {
+            const out: Record<string, StaffLocation> = {};
+            Object.entries(
+              raw.staffLocations as Record<string, Record<string, unknown>>
+            ).forEach(([sid, lo]) => {
+              if (!lo || typeof lo !== 'object') return;
+              out[sid] = {
+                lat: Number(lo.lat || 0),
+                lng: Number(lo.lng || 0),
+                accuracyMeters: Number(lo.accuracyMeters || 0),
+                distanceMeters: Number(lo.distanceMeters ?? -1),
+                insideSite: Boolean(lo.insideSite),
+                updatedAtMs: Number(lo.updatedAtMs || 0),
+                updatedTime: String(lo.updatedTime || ''),
+                source: String(lo.source || ''),
+                requestedAtMs: Number(lo.requestedAtMs || 0),
+              };
+            });
+            return out;
+          })()
+        : {},
+    customRoles:
+      Array.isArray(raw.customRoles) && raw.customRoles.length > 0
+        ? (raw.customRoles as Array<Record<string, unknown>>).map((r, idx) => ({
+            id: String(r.id || `role_${idx}`),
+            name: String(r.name || `Role ${idx + 1}`),
+            colorHex: String(r.colorHex || '#2563EB'),
+            baseLevel: (['Admin', 'Moderator', 'Staff'].includes(String(r.baseLevel))
+              ? String(r.baseLevel)
+              : 'Staff') as RoleConfig['baseLevel'],
+            isSystem: Boolean(r.isSystem),
+          }))
+        : DEFAULT_ROLE_CONFIGS,
   };
 }
 

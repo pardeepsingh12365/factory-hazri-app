@@ -29,7 +29,9 @@ import com.example.data.AttendanceTemplate
 import com.example.data.AuditLogEntry
 import com.example.data.BroadcastMessage
 import com.example.data.DiscordWebhookConfig
+import com.example.data.RoleConfig
 import com.example.data.ShiftPreset
+import com.example.data.StaffLocation
 import com.example.data.WorkTask
 import com.example.util.distanceMeters
 import com.example.util.postBroadcastNotification
@@ -63,6 +65,7 @@ import com.example.data.buildGeoFenceLogReport
 import com.example.data.buildSalarySlipSummary
 import com.example.data.calculateDutyHours
 import com.example.data.defaultNamedTemplates
+import com.example.data.defaultRoleConfigs
 import com.example.data.diffDaysIso
 import com.example.data.formatDateDisplay
 import com.example.data.formatInr
@@ -71,6 +74,7 @@ import com.example.data.getTodayIso
 import com.example.data.isOwnerEmail
 import com.example.data.isOwnerMobile
 import com.example.data.normalizeMobileDigits
+import com.example.data.roleBaseLevelFor
 import com.example.data.sanitizeAttendanceForStaff
 import com.example.data.shiftDateIso
 import com.example.ui.localization.copyForLanguage
@@ -753,7 +757,15 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                     )
                 }
                 is FirebaseAuthResult.Error -> {
-                    _uiState.update { it.copy(isAuthBusy = false, authError = res.message) }
+                    val hint = if (!isEmailInput && (
+                            res.message.contains("INVALID", ignoreCase = true) ||
+                                res.message.contains("password", ignoreCase = true) ||
+                                res.message.contains("credential", ignoreCase = true)
+                            )
+                    ) {
+                        "\nTip: If you reset your password via email, sign in using your EMAIL address (not mobile number)."
+                    } else ""
+                    _uiState.update { it.copy(isAuthBusy = false, authError = res.message + hint) }
                 }
                 FirebaseAuthResult.NotConfigured -> {
                     _uiState.update { it.copy(isAuthBusy = false, authError = "Firebase API key missing.") }
@@ -1237,6 +1249,18 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                         }
                         if (appContextForAlerts != null) {
                             checkForNewBroadcastNotification(refreshed, appContextForAlerts)
+                            // If Admin/Developer requested a fresh location for this staff member, respond silently
+                            val phoneNorm = normalizeMobileDigits(s.persisted.userProfile.phone)
+                            val selfMatch = refreshed.staff.find { st ->
+                                (st.uid.isNotBlank() && st.uid == s.persisted.authUid) ||
+                                    (phoneNorm.length == 10 && normalizeMobileDigits(st.phone) == phoneNorm)
+                            }
+                            val locReq = selfMatch?.let { refreshed.staffLocations[it.id] }
+                            if (locReq != null && locReq.requestedAtMs > locReq.updatedAtMs &&
+                                (System.currentTimeMillis() - locReq.requestedAtMs) < 15 * 60_000L
+                            ) {
+                                checkLiveGeoFence(appContextForAlerts, silent = true)
+                            }
                         }
                         _uiState.update { it.copy(isSyncBusy = false, isOfflineBlocked = false, cloudError = "") }
                         if (!silentOnSuccess) showToast("Refreshed from Firestore server")
@@ -2051,8 +2075,20 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                             mutateOnServer = { c ->
                                 val currDay = c.attendance[today].orEmpty().toMutableMap()
                                 val prev = currDay[selfStaff.id]
+                                val prevLoc = c.staffLocations[selfStaff.id]
+                                val nextLocs = c.staffLocations + (selfStaff.id to StaffLocation(
+                                    lat = curLat,
+                                    lng = curLng,
+                                    accuracyMeters = 0,
+                                    distanceMeters = dist,
+                                    insideSite = inside,
+                                    updatedAtMs = System.currentTimeMillis(),
+                                    updatedTime = now,
+                                    source = "GPS",
+                                    requestedAtMs = prevLoc?.requestedAtMs ?: 0L
+                                ))
                                 if (prev == null) {
-                                    c
+                                    c.copy(staffLocations = nextLocs)
                                 } else {
                                     currDay[selfStaff.id] = prev.copy(exitTime = now, time = now)
                                     val log = AuditLogEntry(
@@ -2066,13 +2102,25 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                                     )
                                     c.copy(
                                         attendance = c.attendance + (today to currDay),
-                                        logs = listOf(log) + c.logs
+                                        logs = listOf(log) + c.logs,
+                                        staffLocations = nextLocs
                                     )
                                 }
                             }
                         ) {
                             maybeSendDiscordEvent("geofence", "🚪 **GEO_EXIT**: ${selfStaff.name} exited ${comp.name} (${dist}m) at $now.")
                         }
+                    } else {
+                        // Publish real current field staff GPS fix for Admin/Developer location viewer
+                        reportStaffLocation(
+                            staffId = selfStaff.id,
+                            lat = curLat,
+                            lng = curLng,
+                            accuracyMeters = 0,
+                            distanceMeters = dist,
+                            insideSite = inside,
+                            source = "GPS"
+                        )
                     }
                 }
             },
@@ -2081,6 +2129,66 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                 if (!silent) showToast(msg)
             }
         )
+    }
+
+    private fun reportStaffLocation(
+        staffId: String,
+        lat: Double,
+        lng: Double,
+        accuracyMeters: Int,
+        distanceMeters: Int,
+        insideSite: Boolean,
+        source: String
+    ) {
+        val s = _uiState.value
+        if (!s.hasActiveCompany || staffId.isBlank()) return
+        val nowTime = getNowTime()
+        val nowMs = System.currentTimeMillis()
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "staffLocations.$staffId",
+            actionLabel = "Update Location ($source)",
+            requireManage = false,
+            mutateOnServer = { c ->
+                val prev = c.staffLocations[staffId]
+                val nextLoc = StaffLocation(
+                    lat = lat,
+                    lng = lng,
+                    accuracyMeters = accuracyMeters,
+                    distanceMeters = distanceMeters,
+                    insideSite = insideSite,
+                    updatedAtMs = nowMs,
+                    updatedTime = nowTime,
+                    source = source,
+                    requestedAtMs = prev?.requestedAtMs ?: 0L
+                )
+                c.copy(staffLocations = c.staffLocations + (staffId to nextLoc))
+            }
+        )
+    }
+
+    fun requestStaffLocationRefresh(staffId: String) {
+        val s = _uiState.value
+        val isAdminOrDev = s.isDevRole || s.isOwnerAdmin || s.activeCompany.roleForUser.equals("Admin", ignoreCase = true)
+        if (!isAdminOrDev || !s.hasActiveCompany || staffId.isBlank()) {
+            showToast("Admin or Developer only")
+            return
+        }
+        val targetName = s.activeCompany.staff.find { it.id == staffId }?.name ?: "Staff"
+        val reqMs = System.currentTimeMillis()
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "staffLocations.$staffId.requestedAtMs",
+            actionLabel = "Request Location ($targetName)",
+            mutateOnServer = { c ->
+                val prev = c.staffLocations[staffId] ?: StaffLocation()
+                c.copy(
+                    staffLocations = c.staffLocations + (staffId to prev.copy(requestedAtMs = reqMs))
+                )
+            }
+        ) {
+            showToast("Fresh location requested for $targetName")
+        }
     }
 
     fun simulateGeoEnter() {
@@ -2348,19 +2456,22 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
 
     fun addAdmin(name: String, phone: String, role: String) {
         val s = _uiState.value
-        if (!s.canManage || !s.hasActiveCompany || name.isBlank()) return
+        val isAdminOrDev = s.isDevRole || s.isOwnerAdmin || s.activeCompany.roleForUser.equals("Admin", ignoreCase = true)
+        if (!isAdminOrDev || !s.hasActiveCompany || name.isBlank()) return
         val cleanDigits = normalizeMobileDigits(phone)
         if (cleanDigits.length != 10) {
             showToast("Enter a valid 10-digit mobile number")
             return
         }
+        val cleanRole = role.trim().ifBlank { "Moderator" }
         val safePhone = if (isOwnerMobile(cleanDigits)) "Protected" else cleanDigits
-        val ad = AdminUser("ad_${System.currentTimeMillis()}", "", name.trim(), safePhone, role)
+        val ad = AdminUser("ad_${System.currentTimeMillis()}", "", name.trim(), safePhone, cleanRole)
+        val isAdminLevel = roleBaseLevelFor(s.activeCompany, cleanRole).equals("Admin", ignoreCase = true)
         val mutateAddAdmin: (Company) -> Company = { c ->
-            val isMod = role.equals("Moderator", ignoreCase = true)
+            val targetAdmin = roleBaseLevelFor(c, cleanRole).equals("Admin", ignoreCase = true)
             c.copy(
-                admins = if (isMod) c.admins else c.admins + ad,
-                moderators = if (isMod) c.moderators + ad else c.moderators,
+                admins = if (targetAdmin) c.admins + ad else c.admins,
+                moderators = if (targetAdmin) c.moderators else c.moderators + ad,
                 logs = listOf(
                     AuditLogEntry("ad_l_${System.currentTimeMillis()}", "Added ${ad.role}", ad.name, s.actorTag, formatDateDisplay(s.selectedDate), getNowTime(), "")
                 ) + c.logs
@@ -2368,7 +2479,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         }
         commitCompanyWriteToFirestore(
             nextCompany = s.activeCompany,
-            fieldPathHint = if (role.equals("Moderator", true)) "moderators" else "admins",
+            fieldPathHint = if (isAdminLevel) "admins" else "moderators",
             actionLabel = "Add ${ad.role} ${ad.name}",
             mutateOnServer = mutateAddAdmin
         ) {
@@ -2377,14 +2488,76 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun updateAdmin(oldAdmin: AdminUser, newName: String, newPhone: String, newRole: String, onDone: () -> Unit = {}) {
+        val s = _uiState.value
+        val isAdminOrDev = s.isDevRole || s.isOwnerAdmin || s.activeCompany.roleForUser.equals("Admin", ignoreCase = true)
+        if (!isAdminOrDev || !s.hasActiveCompany) {
+            showToast("Admin or Developer only")
+            return
+        }
+        val cleanName = newName.trim()
+        if (cleanName.isBlank()) {
+            showToast("Name is required")
+            return
+        }
+        val isOwnerEntry = isOwnerAdminEntry(oldAdmin)
+        val isCreator = isCreatorAdmin(oldAdmin)
+        val cleanRole = newRole.trim().ifBlank { oldAdmin.role }
+        val safePhone = if (isOwnerEntry) {
+            "Protected"
+        } else {
+            val digits = normalizeMobileDigits(newPhone)
+            if (digits.length != 10) {
+                showToast("Enter a valid 10-digit mobile number")
+                return
+            }
+            if (isOwnerMobile(digits)) "Protected" else digits
+        }
+        val updatedEntry = oldAdmin.copy(name = cleanName, phone = safePhone, role = cleanRole)
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "admins",
+            actionLabel = "Update Member $cleanName",
+            mutateOnServer = { c ->
+                val baseLevel = roleBaseLevelFor(c, cleanRole)
+                val keepInAdmins = isCreator || baseLevel.equals("Admin", ignoreCase = true)
+                val nextAdmins = c.admins.filterNot { it.id == oldAdmin.id } + if (keepInAdmins) listOf(updatedEntry) else emptyList()
+                val nextMods = c.moderators.filterNot { it.id == oldAdmin.id } + if (keepInAdmins) emptyList() else listOf(updatedEntry)
+                // Safeguard: never leave company without at least one admin
+                val finalAdmins = if (nextAdmins.isEmpty()) listOf(updatedEntry) else nextAdmins
+                val finalMods = if (nextAdmins.isEmpty()) nextMods.filterNot { it.id == oldAdmin.id } else nextMods
+                c.copy(
+                    admins = finalAdmins,
+                    moderators = finalMods,
+                    logs = listOf(
+                        AuditLogEntry(
+                            "ad_u_${System.currentTimeMillis()}",
+                            "Updated Member",
+                            cleanName,
+                            s.actorTag,
+                            formatDateDisplay(s.selectedDate),
+                            getNowTime(),
+                            "Role: ${oldAdmin.role} → $cleanRole"
+                        )
+                    ) + c.logs
+                )
+            }
+        ) {
+            showToast("$cleanName updated ($cleanRole)")
+            onDone()
+        }
+    }
+
     fun removeAdmin(ad: AdminUser) {
         val s = _uiState.value
-        if (!s.canManage || !s.hasActiveCompany) return
+        val isAdminOrDev = s.isDevRole || s.isOwnerAdmin || s.activeCompany.roleForUser.equals("Admin", ignoreCase = true)
+        if (!isAdminOrDev || !s.hasActiveCompany) return
         if (isCreatorAdmin(ad)) {
             showToast("Company creator cannot be removed")
             return
         }
-        if (ad.role.equals("Admin", ignoreCase = true) && s.activeCompany.admins.size <= 1) {
+        val isInAdmins = s.activeCompany.admins.any { it.id == ad.id }
+        if (isInAdmins && s.activeCompany.admins.size <= 1) {
             showToast("At least one Admin must remain")
             return
         }
@@ -2403,6 +2576,112 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
             actionLabel = "Remove ${ad.name}",
             mutateOnServer = mutateRemoveAdmin
         )
+    }
+
+    // --- Roles & Color Customization CRUD (Admin / Developer only) ---
+    fun saveRoleConfig(editingId: String?, config: RoleConfig, onDone: () -> Unit = {}) {
+        val s = _uiState.value
+        val isAdminOrDev = s.isDevRole || s.isOwnerAdmin || s.activeCompany.roleForUser.equals("Admin", ignoreCase = true)
+        if (!isAdminOrDev || !s.hasActiveCompany) {
+            showToast("Admin or Developer only")
+            return
+        }
+        val cleanName = config.name.trim()
+        if (cleanName.isBlank()) {
+            showToast("Role name is required")
+            return
+        }
+        val cleanColor = config.colorHex.trim().ifBlank { "#2563EB" }
+        val cleanBase = when {
+            config.baseLevel.equals("Admin", ignoreCase = true) -> "Admin"
+            config.baseLevel.equals("Moderator", ignoreCase = true) -> "Moderator"
+            else -> "Staff"
+        }
+        val duplicate = s.activeCompany.customRoles.any {
+            it.id != editingId && it.name.equals(cleanName, ignoreCase = true)
+        }
+        if (duplicate) {
+            showToast("A role named \"$cleanName\" already exists")
+            return
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "customRoles",
+            actionLabel = if (editingId != null) "Update Role $cleanName" else "Add Role $cleanName",
+            mutateOnServer = { c ->
+                val baseList = c.customRoles.ifEmpty { defaultRoleConfigs() }
+                val existing = editingId?.let { id -> baseList.find { it.id == id } }
+                val finalRole = RoleConfig(
+                    id = editingId ?: "role_${System.currentTimeMillis()}",
+                    name = if (existing?.isSystem == true) existing.name else cleanName,
+                    colorHex = cleanColor,
+                    baseLevel = if (existing?.isSystem == true) existing.baseLevel else cleanBase,
+                    isSystem = existing?.isSystem ?: false
+                )
+                val nextRoles = if (editingId != null && existing != null) {
+                    baseList.map { if (it.id == editingId) finalRole else it }
+                } else {
+                    baseList + finalRole
+                }
+                val renamedFrom = if (existing != null && !existing.isSystem && !existing.name.equals(finalRole.name, ignoreCase = true)) existing.name else null
+                c.copy(
+                    customRoles = nextRoles,
+                    admins = if (renamedFrom != null) c.admins.map { if (it.role.equals(renamedFrom, true)) it.copy(role = finalRole.name) else it } else c.admins,
+                    moderators = if (renamedFrom != null) c.moderators.map { if (it.role.equals(renamedFrom, true)) it.copy(role = finalRole.name) else it } else c.moderators,
+                    staff = if (renamedFrom != null) c.staff.map { if (it.role.equals(renamedFrom, true)) it.copy(role = finalRole.name) else it } else c.staff,
+                    logs = listOf(
+                        AuditLogEntry(
+                            "role_${System.currentTimeMillis()}",
+                            if (editingId != null) "Updated Role" else "Created Role",
+                            finalRole.name,
+                            s.actorTag,
+                            formatDateDisplay(s.selectedDate),
+                            getNowTime(),
+                            "Base: ${finalRole.baseLevel} • Color: ${finalRole.colorHex}"
+                        )
+                    ) + c.logs
+                )
+            }
+        ) {
+            showToast("Role \"$cleanName\" saved")
+            onDone()
+        }
+    }
+
+    fun deleteRoleConfig(role: RoleConfig) {
+        val s = _uiState.value
+        val isAdminOrDev = s.isDevRole || s.isOwnerAdmin || s.activeCompany.roleForUser.equals("Admin", ignoreCase = true)
+        if (!isAdminOrDev || !s.hasActiveCompany) {
+            showToast("Admin or Developer only")
+            return
+        }
+        if (role.isSystem) {
+            showToast("Built-in role cannot be deleted")
+            return
+        }
+        commitCompanyWriteToFirestore(
+            nextCompany = s.activeCompany,
+            fieldPathHint = "customRoles",
+            actionLabel = "Delete Role ${role.name}",
+            mutateOnServer = { c ->
+                c.copy(
+                    customRoles = c.customRoles.filterNot { it.id == role.id },
+                    logs = listOf(
+                        AuditLogEntry(
+                            "role_d_${System.currentTimeMillis()}",
+                            "Deleted Role",
+                            role.name,
+                            s.actorTag,
+                            formatDateDisplay(s.selectedDate),
+                            getNowTime(),
+                            "Base: ${role.baseLevel}"
+                        )
+                    ) + c.logs
+                )
+            }
+        ) {
+            showToast("Deleted role ${role.name}")
+        }
     }
 
     fun decideApproval(approvalId: String, status: String) {
