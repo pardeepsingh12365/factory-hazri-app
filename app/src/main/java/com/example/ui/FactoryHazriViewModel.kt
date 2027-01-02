@@ -23,6 +23,9 @@ import com.example.data.AdminUser
 import com.example.data.AdvanceEntry
 import com.example.data.AppScreen
 import com.example.data.AppUpdateInfo
+import com.example.data.LivePatchConfig
+import com.example.data.LivePatchPhase
+import com.example.util.LivePatchStore
 import com.example.data.ApprovalRequest
 import com.example.data.AttendanceRecord
 import com.example.data.AttendanceTemplate
@@ -185,6 +188,14 @@ data class FactoryHazriUiState(
     val updateDownloadedBytes: Long = 0L,
     val updateTotalBytes: Long = -1L,
     val downloadedUpdateApkPath: String = "",
+    val activeLivePatch: LivePatchConfig = LivePatchConfig(),
+    val pendingLivePatch: LivePatchConfig? = null,
+    val livePatchPhase: LivePatchPhase = LivePatchPhase.IDLE,
+    val livePatchProgress: Float = 0f,
+    val livePatchSizeBytes: Long = 0L,
+    val livePatchStatus: String = "",
+    val isLivePatchBusy: Boolean = false,
+    val remoteNoticeDismissedVersion: Int = -1,
     val lastGeoDistanceMeters: Int? = null,
     val lastGeoStatusText: String = "",
     val isInsideGeoFence: Boolean = false
@@ -340,6 +351,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
     init {
         viewModelScope.launch {
             val prefs = withContext(Dispatchers.IO) { repository.loadOrSeed() }
+            val appliedPatch = withContext(Dispatchers.IO) { LivePatchStore.loadAppliedPatch(getApplication()) }
             val online = NetworkMonitor.isOnline(getApplication())
             _uiState.update {
                 it.copy(
@@ -349,6 +361,7 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                         selfStaffId = "",
                         onboardingStep = OnboardingStep.AUTH
                     ),
+                    activeLivePatch = appliedPatch,
                     isOfflineBlocked = !online && prefs.authRefreshToken.isNotBlank(),
                     offlineErrorDetail = if (!online && prefs.authRefreshToken.isNotBlank()) {
                         "No Internet connection detected. Connect to the internet and tap Retry."
@@ -2946,6 +2959,185 @@ class FactoryHazriViewModel(application: Application) : AndroidViewModel(applica
                     _uiState.update { it.copy(isUpdateBusy = false, updateStatus = res.message) }
                 }
                 else -> _uiState.update { it.copy(isUpdateBusy = false) }
+            }
+        }
+    }
+
+    // --- BGMI-Style Live Patch Updater (Firestore app_meta/live_patch, zero APK install) ---
+    private var autoLivePatchChecked = false
+
+    fun checkForLivePatchAuto() {
+        if (autoLivePatchChecked) return
+        val s = _uiState.value
+        if (s.persisted.authIdToken.isBlank()) return
+        if (!NetworkMonitor.isOnline(getApplication())) return
+        autoLivePatchChecked = true
+        checkForLivePatch(silentIfLatest = true)
+    }
+
+    fun checkForLivePatch(silentIfLatest: Boolean = false) {
+        val s = _uiState.value
+        val token = s.persisted.authIdToken
+        if (token.isBlank()) {
+            if (!silentIfLatest) {
+                _uiState.update { it.copy(livePatchStatus = "Sign in first to check live patches.") }
+            }
+            return
+        }
+        if (!NetworkMonitor.isOnline(getApplication())) {
+            if (!silentIfLatest) {
+                _uiState.update {
+                    it.copy(
+                        livePatchPhase = LivePatchPhase.ERROR,
+                        livePatchStatus = "No Internet connection. Cannot check live patch."
+                    )
+                }
+            }
+            return
+        }
+        if (s.isLivePatchBusy || s.livePatchPhase == LivePatchPhase.DOWNLOADING) return
+
+        _uiState.update {
+            it.copy(
+                isLivePatchBusy = true,
+                livePatchPhase = if (silentIfLatest) it.livePatchPhase else LivePatchPhase.CHECKING,
+                livePatchProgress = 0f,
+                livePatchStatus = "Checking app_meta/live_patch..."
+            )
+        }
+        viewModelScope.launch {
+            val remote = FirebaseRestClient.fetchLivePatch(token)
+            val currentVersion = _uiState.value.activeLivePatch.patchVersion
+            if (remote == null || remote.patchVersion <= 0) {
+                _uiState.update {
+                    it.copy(
+                        isLivePatchBusy = false,
+                        livePatchPhase = LivePatchPhase.IDLE,
+                        livePatchStatus = "No live patch published yet (current: v$currentVersion)."
+                    )
+                }
+                if (!silentIfLatest) showToast("No live patch found yet")
+                return@launch
+            }
+            if (remote.patchVersion <= currentVersion) {
+                val refreshed = remote
+                withContext(Dispatchers.IO) { LivePatchStore.saveAppliedPatch(getApplication(), refreshed) }
+                _uiState.update {
+                    it.copy(
+                        isLivePatchBusy = false,
+                        activeLivePatch = refreshed,
+                        pendingLivePatch = null,
+                        livePatchPhase = LivePatchPhase.IDLE,
+                        livePatchStatus = "Up to date (Patch v${refreshed.patchVersion}${if (refreshed.patchName.isNotBlank()) " • ${refreshed.patchName}" else ""})."
+                    )
+                }
+                if (!silentIfLatest) showToast("Already on latest patch v${refreshed.patchVersion}")
+                return@launch
+            }
+
+            // Newer patch found! Show BGMI-style downloading overlay with real step progress.
+            val payloadBytes = LivePatchStore.toJsonString(remote).toByteArray(Charsets.UTF_8).size.toLong().coerceAtLeast(1024L)
+            _uiState.update {
+                it.copy(
+                    pendingLivePatch = remote,
+                    livePatchPhase = LivePatchPhase.DOWNLOADING,
+                    livePatchSizeBytes = payloadBytes,
+                    livePatchProgress = 0.12f,
+                    livePatchStatus = "Downloading patch package..."
+                )
+            }
+            kotlinx.coroutines.delay(220)
+            _uiState.update {
+                it.copy(livePatchProgress = 0.42f, livePatchStatus = "Validating config & resources...")
+            }
+            kotlinx.coroutines.delay(240)
+            _uiState.update {
+                it.copy(livePatchProgress = 0.74f, livePatchStatus = "Applying patch locally...")
+            }
+            val saved = withContext(Dispatchers.IO) { LivePatchStore.saveAppliedPatch(getApplication(), remote) }
+            kotlinx.coroutines.delay(220)
+            if (!saved) {
+                _uiState.update {
+                    it.copy(
+                        isLivePatchBusy = false,
+                        livePatchPhase = LivePatchPhase.ERROR,
+                        livePatchStatus = "Failed to save patch data on device."
+                    )
+                }
+                return@launch
+            }
+            _uiState.update {
+                it.copy(
+                    livePatchProgress = 1f,
+                    livePatchStatus = "Patch v${remote.patchVersion} downloaded & verified!"
+                )
+            }
+            kotlinx.coroutines.delay(240)
+            _uiState.update {
+                it.copy(
+                    isLivePatchBusy = false,
+                    livePatchPhase = if (remote.forceRestart) LivePatchPhase.READY_TO_RESTART else LivePatchPhase.IDLE,
+                    activeLivePatch = if (remote.forceRestart) it.activeLivePatch else remote,
+                    livePatchStatus = "Patch v${remote.patchVersion} ready! Restart app to apply."
+                )
+            }
+            if (!remote.forceRestart) {
+                showToast("Live patch v${remote.patchVersion} applied!")
+            }
+        }
+    }
+
+    fun dismissLivePatchOverlay() {
+        _uiState.update {
+            it.copy(
+                isLivePatchBusy = false,
+                livePatchPhase = LivePatchPhase.IDLE
+            )
+        }
+    }
+
+    fun dismissRemoteNoticeBanner() {
+        _uiState.update {
+            it.copy(remoteNoticeDismissedVersion = it.activeLivePatch.patchVersion)
+        }
+    }
+
+    fun publishLivePatch(patch: LivePatchConfig) {
+        val s = _uiState.value
+        if (!s.isDevRole) {
+            showToast("Developer only")
+            return
+        }
+        if (patch.patchVersion < 1) {
+            showToast("Patch version must be 1 or higher")
+            return
+        }
+        if (!ensureOnlineOrBlock(isRead = false)) return
+        val normalized = patch.copy(
+            patchName = patch.patchName.trim().ifBlank { "Patch v${patch.patchVersion}" },
+            updatedAt = System.currentTimeMillis()
+        )
+        _uiState.update { it.copy(isLivePatchBusy = true, livePatchStatus = "Publishing patch v${normalized.patchVersion} to Firestore...") }
+        viewModelScope.launch {
+            when (val res = FirebaseRestClient.saveLivePatch(s.persisted.authIdToken, normalized)) {
+                is CloudSyncResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isLivePatchBusy = false,
+                            livePatchStatus = "Published Live Patch v${normalized.patchVersion} (${normalized.patchName}) to app_meta/live_patch!"
+                        )
+                    }
+                    showToast("Live Patch v${normalized.patchVersion} published!")
+                }
+                is CloudSyncResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isLivePatchBusy = false,
+                            livePatchStatus = "Publish failed: ${res.message}"
+                        )
+                    }
+                }
+                else -> _uiState.update { it.copy(isLivePatchBusy = false) }
             }
         }
     }

@@ -1109,13 +1109,30 @@ fun SettingsScreen(
 
     // 1. TOP App Update Card
     var showDevPublishUpdate by remember { mutableStateOf(false) }
+    var showDevPublishPatch by remember { mutableStateOf(false) }
     LaunchedEffect(state.isDevRole) {
-        if (!state.isDevRole) showDevPublishUpdate = false
+        if (!state.isDevRole) {
+            showDevPublishUpdate = false
+            showDevPublishPatch = false
+        }
     }
     var pubCode by remember(state.appUpdateInfo) { mutableStateOf((state.appUpdateInfo?.versionCode ?: BuildConfig.VERSION_CODE + 1).toString()) }
-    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.11") }
+    var pubName by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.versionName ?: "1.0.12") }
     var pubUrl by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.downloadUrl.orEmpty()) }
     var pubNotes by remember(state.appUpdateInfo) { mutableStateOf(state.appUpdateInfo?.releaseNotes.orEmpty()) }
+
+    val curPatch = state.activeLivePatch
+    var patchVer by remember(curPatch.patchVersion) { mutableStateOf((curPatch.patchVersion + 1).coerceAtLeast(1).toString()) }
+    var patchName by remember(curPatch.patchName) { mutableStateOf(if (curPatch.patchName.isNotBlank()) curPatch.patchName else "Patch 1.0.11-p${curPatch.patchVersion + 1}") }
+    var patchNotes by remember(curPatch.releaseNotes) { mutableStateOf(curPatch.releaseNotes) }
+    var patchBannerEnabled by remember(curPatch.noticeBannerEnabled) { mutableStateOf(curPatch.noticeBannerEnabled) }
+    var patchBannerText by remember(curPatch.noticeBanner) { mutableStateOf(curPatch.noticeBanner) }
+    var patchMaintMode by remember(curPatch.maintenanceMode) { mutableStateOf(curPatch.maintenanceMode) }
+    var patchMaintMsg by remember(curPatch.maintenanceMessage) { mutableStateOf(curPatch.maintenanceMessage) }
+    var patchTagline by remember(curPatch.taglineOverride) { mutableStateOf(curPatch.taglineOverride) }
+    var patchBuiltBy by remember(curPatch.builtByOverride) { mutableStateOf(curPatch.builtByOverride) }
+    var patchForceRestart by remember(curPatch.forceRestart) { mutableStateOf(curPatch.forceRestart) }
+    var patchCopyJson by remember(curPatch.copyOverridesJson) { mutableStateOf(curPatch.copyOverridesJson) }
 
     SurfaceCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1129,6 +1146,12 @@ fun SettingsScreen(
                     Column {
                         Text("App Update", style = MaterialTheme.typography.titleSmall)
                         Text("Current: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.labelSmall, color = semantic.mutedText)
+                        Text(
+                            "Live Patch: v${curPatch.patchVersion}${if (curPatch.patchName.isNotBlank()) " • ${curPatch.patchName}" else " (Base)"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPresent,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
                 Button(
@@ -1144,6 +1167,21 @@ fun SettingsScreen(
                         Text("Check", fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
+            }
+            OutlinedButton(
+                onClick = { viewModel.checkForLivePatch(silentIfLatest = false) },
+                enabled = !state.isLivePatchBusy,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_check_live_patch_btn")
+            ) {
+                if (state.isLivePatchBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CobaltPrimary)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("Check Live Patch (No APK Install)", fontWeight = FontWeight.Bold, color = CobaltPrimary)
+            }
+            if (state.livePatchStatus.isNotBlank()) {
+                Text(state.livePatchStatus, style = MaterialTheme.typography.bodySmall, color = EmeraldPresent)
             }
             if (state.updateStatus.isNotBlank()) {
                 Text(state.updateStatus, style = MaterialTheme.typography.bodySmall, color = CobaltPrimary)
@@ -1211,6 +1249,133 @@ fun SettingsScreen(
                 }
             }
             if (state.isDevRole) {
+                HorizontalDivider(color = semantic.cardBorder)
+                TextButton(
+                    onClick = { showDevPublishPatch = !showDevPublishPatch },
+                    modifier = Modifier.testTag("dev_publish_patch_toggle")
+                ) {
+                    Text(if (showDevPublishPatch) "Hide Developer Live Patch Publisher" else "Developer: Publish Live Patch (No APK • Free)")
+                }
+                if (showDevPublishPatch) {
+                    Text(
+                        "Saves to Firestore doc: app_meta/live_patch (1 free read per app open on Spark plan). Users see a progress bar + Restart button automatically.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.mutedText
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = patchVer,
+                            onValueChange = { patchVer = it.filter { c -> c.isDigit() } },
+                            label = { Text("Patch #") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.55f)
+                        )
+                        OutlinedTextField(
+                            value = patchName,
+                            onValueChange = { patchName = it },
+                            label = { Text("Patch Name") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = patchNotes,
+                        onValueChange = { patchNotes = it },
+                        label = { Text("What's New / Release Notes") },
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Show Notice Banner", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Switch(checked = patchBannerEnabled, onCheckedChange = { patchBannerEnabled = it })
+                    }
+                    if (patchBannerEnabled) {
+                        OutlinedTextField(
+                            value = patchBannerText,
+                            onValueChange = { patchBannerText = it },
+                            label = { Text("Banner Announcement Message") },
+                            singleLine = false,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Maintenance Mode (Blocks Non-Admins)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Switch(checked = patchMaintMode, onCheckedChange = { patchMaintMode = it })
+                    }
+                    if (patchMaintMode) {
+                        OutlinedTextField(
+                            value = patchMaintMsg,
+                            onValueChange = { patchMaintMsg = it },
+                            label = { Text("Maintenance Message") },
+                            singleLine = false,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    OutlinedTextField(
+                        value = patchTagline,
+                        onValueChange = { patchTagline = it },
+                        label = { Text("Tagline Override (Optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = patchBuiltBy,
+                        onValueChange = { patchBuiltBy = it },
+                        label = { Text("Footer Credit Override (Optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = patchCopyJson,
+                        onValueChange = { patchCopyJson = it },
+                        label = { Text("Label Overrides JSON (Optional)") },
+                        placeholder = { Text("{\"home\":\"Home\",\"settings\":\"Settings\"}") },
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Ask User to Restart App", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Switch(checked = patchForceRestart, onCheckedChange = { patchForceRestart = it })
+                    }
+                    Button(
+                        onClick = {
+                            viewModel.publishLivePatch(
+                                com.example.data.LivePatchConfig(
+                                    patchVersion = patchVer.toIntOrNull() ?: (curPatch.patchVersion + 1),
+                                    patchName = patchName,
+                                    releaseNotes = patchNotes,
+                                    noticeBanner = patchBannerText,
+                                    noticeBannerEnabled = patchBannerEnabled,
+                                    maintenanceMode = patchMaintMode,
+                                    maintenanceMessage = patchMaintMsg,
+                                    taglineOverride = patchTagline,
+                                    builtByOverride = patchBuiltBy,
+                                    copyOverridesJson = patchCopyJson,
+                                    forceRestart = patchForceRestart
+                                )
+                            )
+                        },
+                        enabled = !state.isLivePatchBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPresent),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("dev_publish_patch_save_btn")
+                    ) {
+                        Text("Publish Live Patch to Firestore", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+
                 TextButton(
                     onClick = { showDevPublishUpdate = !showDevPublishUpdate },
                     modifier = Modifier.testTag("dev_publish_update_toggle")

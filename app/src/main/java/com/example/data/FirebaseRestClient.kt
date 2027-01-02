@@ -688,4 +688,73 @@ object FirebaseRestClient {
             }
             patchFirestoreDoc("app_meta/latest", idToken, fields)
         }
+
+    suspend fun fetchLivePatch(idToken: String): LivePatchConfig? = withContext(Dispatchers.IO) {
+        if (!isConfigured() || idToken.isBlank()) return@withContext null
+        when (val res = getFirestoreDocResult("app_meta/live_patch", idToken)) {
+            is FirestoreDocResult.Success -> {
+                val f = res.doc.optJSONObject("fields") ?: return@withContext null
+                fun str(key: String) = f.optJSONObject(key)?.optString("stringValue").orEmpty()
+                fun intVal(key: String): Int {
+                    val obj = f.optJSONObject(key) ?: return 0
+                    return obj.optString("integerValue").toIntOrNull()
+                        ?: obj.optString("doubleValue").toDoubleOrNull()?.toInt()
+                        ?: obj.optString("stringValue").toIntOrNull()
+                        ?: 0
+                }
+                fun longVal(key: String): Long {
+                    val obj = f.optJSONObject(key) ?: return 0L
+                    return obj.optString("integerValue").toLongOrNull()
+                        ?: obj.optString("stringValue").toLongOrNull()
+                        ?: 0L
+                }
+                fun boolVal(key: String, default: Boolean = false): Boolean {
+                    val obj = f.optJSONObject(key) ?: return default
+                    return if (obj.has("booleanValue")) obj.optBoolean("booleanValue", default) else default
+                }
+                LivePatchConfig(
+                    patchVersion = intVal("patchVersion"),
+                    patchName = str("patchName").ifBlank {
+                        val v = intVal("patchVersion")
+                        if (v > 0) "Patch v$v" else ""
+                    },
+                    releaseNotes = str("releaseNotes"),
+                    noticeBanner = str("noticeBanner"),
+                    noticeBannerEnabled = boolVal("noticeBannerEnabled", false),
+                    minAppVersionCode = intVal("minAppVersionCode"),
+                    maintenanceMode = boolVal("maintenanceMode", false),
+                    maintenanceMessage = str("maintenanceMessage"),
+                    taglineOverride = str("taglineOverride"),
+                    builtByOverride = str("builtByOverride"),
+                    supportUrlOverride = str("supportUrlOverride"),
+                    copyOverridesJson = str("copyOverridesJson"),
+                    forceRestart = boolVal("forceRestart", true),
+                    updatedAt = longVal("updatedAt")
+                )
+            }
+            else -> null
+        }
+    }
+
+    suspend fun saveLivePatch(idToken: String, patch: LivePatchConfig): CloudSyncResult =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured() || idToken.isBlank()) return@withContext CloudSyncResult.NotConfigured
+            val fields = JSONObject().apply {
+                put("patchVersion", JSONObject().put("integerValue", patch.patchVersion.coerceAtLeast(1).toString()))
+                put("patchName", JSONObject().put("stringValue", patch.patchName.trim()))
+                put("releaseNotes", JSONObject().put("stringValue", patch.releaseNotes.trim()))
+                put("noticeBanner", JSONObject().put("stringValue", patch.noticeBanner.trim()))
+                put("noticeBannerEnabled", JSONObject().put("booleanValue", patch.noticeBannerEnabled))
+                put("minAppVersionCode", JSONObject().put("integerValue", patch.minAppVersionCode.coerceAtLeast(0).toString()))
+                put("maintenanceMode", JSONObject().put("booleanValue", patch.maintenanceMode))
+                put("maintenanceMessage", JSONObject().put("stringValue", patch.maintenanceMessage.trim()))
+                put("taglineOverride", JSONObject().put("stringValue", patch.taglineOverride.trim()))
+                put("builtByOverride", JSONObject().put("stringValue", patch.builtByOverride.trim()))
+                put("supportUrlOverride", JSONObject().put("stringValue", patch.supportUrlOverride.trim()))
+                put("copyOverridesJson", JSONObject().put("stringValue", patch.copyOverridesJson.trim()))
+                put("forceRestart", JSONObject().put("booleanValue", patch.forceRestart))
+                put("updatedAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
+            }
+            patchFirestoreDoc("app_meta/live_patch", idToken, fields)
+        }
 }

@@ -205,6 +205,31 @@ data class AppUpdateInfo(
     val releaseNotes: String = ""
 )
 
+enum class LivePatchPhase {
+    IDLE,
+    CHECKING,
+    DOWNLOADING,
+    READY_TO_RESTART,
+    ERROR
+}
+
+data class LivePatchConfig(
+    val patchVersion: Int = 0,
+    val patchName: String = "",
+    val releaseNotes: String = "",
+    val noticeBanner: String = "",
+    val noticeBannerEnabled: Boolean = false,
+    val minAppVersionCode: Int = 0,
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessage: String = "",
+    val taglineOverride: String = "",
+    val builtByOverride: String = "",
+    val supportUrlOverride: String = "",
+    val copyOverridesJson: String = "",
+    val forceRestart: Boolean = true,
+    val updatedAt: Long = 0L
+)
+
 data class BroadcastMessage(
     val id: String,
     val text: String,

@@ -458,6 +458,48 @@ fun MainAppShell(
                                 )
                             }
 
+                            val patch = state.activeLivePatch
+                            AnimatedVisibility(
+                                visible = patch.noticeBannerEnabled &&
+                                    patch.noticeBanner.isNotBlank() &&
+                                    state.remoteNoticeDismissedVersion != patch.patchVersion
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = CobaltPrimary.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, CobaltPrimary.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth().testTag("live_patch_notice_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Campaign,
+                                            contentDescription = "Notice",
+                                            tint = CobaltPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = patch.noticeBanner,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(onClick = { viewModel.dismissRemoteNoticeBanner() }) {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription = "Dismiss notice",
+                                                tint = CobaltPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             androidx.compose.animation.AnimatedVisibility(visible = state.isDevRole && state.cloudError.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
